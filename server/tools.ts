@@ -178,8 +178,29 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         break;
       }
       case "memory.recall": {
-        const q = String(args.query || "").toLowerCase();
-        const hits = loadMemory().filter((m) => !q || (m.key + " " + m.value + " " + m.tags.join(" ")).toLowerCase().includes(q)).slice(-8);
+        // Keyword match + weighted relevance: tag hits and key matches matter most,
+        // then value hits, with a recency uplift. Results are ranked, not merely filtered.
+        const q = String(args.query || "").toLowerCase().trim();
+        const terms = q.split(/\s+/).filter((t) => t.length >= 2);
+        const now = Date.now();
+        const hits = loadMemory().map((m) => {
+          const hay = (m.key + " " + m.value + " " + m.tags.join(" ")).toLowerCase();
+          let score = 0;
+          for (const t of terms) {
+            if (m.tags.some((tag) => tag.toLowerCase().includes(t))) score += 3;
+            if (m.key.toLowerCase().includes(t)) score += 2.5;
+            if (hay.includes(t)) score += 1;
+          }
+          if (q && hay.includes(q)) score += 2;
+          if (!terms.length) score = 1;
+          if (score <= 0) return null;
+          const ageDays = (now - m.createdAt) / (24 * 3600 * 1000);
+          const recency = Math.max(0, 1 - ageDays / 60);
+          return { m, score: score + recency * 0.5 };
+        }).filter((x): x is { m: import("./types.ts").MemoryEntry; score: number } => x !== null)
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 8)
+          .map((x) => x.m);
         result = { ok: true, data: hits, preview: JSON.stringify(hits, null, 2).slice(0, 600) };
         break;
       }
