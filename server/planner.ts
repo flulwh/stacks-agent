@@ -41,7 +41,7 @@ export function planLocally(prompt: string, settings: Settings): RunPlan {
     add("计算头部区域收入占比", "code.eval", { expression: "round({{s1.top}} / {{s1.total}} * 1000) / 10" },
       "基于真实聚合结果计算头部区域贡献");
     if (deep && !fast) add("交叉核查事故与服务影响", "agent.delegate", { goal: "销售趋势与生产事故关联", focus: ["data/incidents.json", "data/sales.csv"] },
-      "委派只读子 Agent 交叉验证");
+      "委派只读子任务交叉验证");
   } else if (incidents) {
     add("拉取事故清单", "data.query", { path: "data/incidents.json", limit: 20 },
       "读取全部事故记录，按严重程度排序");
@@ -50,13 +50,13 @@ export function planLocally(prompt: string, settings: Settings): RunPlan {
     add("沉淀分诊结论到记忆", "memory.save", { key: "incident-triage", value: "P0 事故 2 起，平均 MTTR 高于 P1", tags: ["ops", "incidents"] },
       "记录本次结论供后续会话召回");
     if (deep && !fast) add("对照 Runbook 核查处置流程", "agent.delegate", { goal: "事故分诊与 Runbook 对齐", focus: ["docs/runbook.md", "data/incidents.json"] },
-      "委派子 Agent 检查文档一致性");
+      "委派子任务检查文档一致性");
   } else if (code) {
     add("列出源码目录", "fs.list", { path: "src" }, "确认待审查文件");
     add("读取 analytics.ts", "fs.read", { path: "src/analytics.ts" }, "检查核心计算逻辑");
     add("读取 retry.ts", "fs.read", { path: "src/retry.ts" }, "检查容错与退避实现");
     if (!fast) add("委派独立代码审阅", "agent.delegate", { goal: "代码健壮性与边界条件审阅", focus: ["src/analytics.ts", "src/retry.ts", "config/policy.json"] },
-      "子 Agent 独立复核，避免单一视角");
+      "子任务独立复核，避免单一视角");
   } else if (memory) {
     add("召回相关记忆", "memory.recall", { query: prompt.slice(0, 40) }, "从本地记忆库检索历史事实");
     add("读取工作区说明", "fs.read", { path: "README.md" }, "补充上下文");
@@ -69,7 +69,7 @@ export function planLocally(prompt: string, settings: Settings): RunPlan {
   } else {
     add("扫描工作区", "fs.list", { path: "" }, "建立当前可用文件视图");
     add("读取工作区说明", "fs.read", { path: "README.md" }, "理解任务背景与数据集");
-    add("委派探索子 Agent", "agent.delegate", { goal: prompt.slice(0, 60) }, "并行核查关键数据源");
+    add("委派探索子任务", "agent.delegate", { goal: prompt.slice(0, 60) }, "并行核查关键数据源");
   }
 
   if (write) {
@@ -95,7 +95,7 @@ export function planLocally(prompt: string, settings: Settings): RunPlan {
 
 export function buildAutoReport(prompt: string, collected: Map<string, ToolResult>): string {
   const lines = [
-    "# Agent 输出报告",
+    "# 任务执行报告",
     "",
     "> 任务：" + prompt.trim(),
     "> 生成时间：" + new Date().toISOString(),
@@ -178,7 +178,7 @@ export function synthesizeLocally(prompt: string, plan: RunPlan, collected: Map<
   if (collected.size && [...collected.values()].some((r) => r.artifactPath)) {
     lines.push("1. 报告已落地，点击产物链接可在工作区核对；再次运行可调整措辞或扩大时间范围。");
   } else if (plan.steps.every((s) => s.tool === "fs.read")) {
-    lines.push("1. 可以让 Agent 把发现写入 `docs/` 下的报告（会先请求批准）。");
+    lines.push("1. 可以让本任务把发现写入 `docs/` 下的报告（会先请求批准）。");
   } else {
     lines.push("1. 批准写入操作即可把本次结论落地为文件。");
   }

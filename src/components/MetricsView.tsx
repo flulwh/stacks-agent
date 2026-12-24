@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Info } from "lucide-react";
 import { RingStats } from "./ui/ring-stats";
 import { DonutChart } from "./ui/donut-chart";
 import { GroupedBar } from "./ui/grouped-bar";
@@ -61,6 +62,13 @@ export function MetricsView({ metrics, sessionCount }: { metrics: Metrics; sessi
           value={[win]} onValueChange={(v) => v[0] && setWin(v[0])} />
       </div>
 
+      {metrics.totalRuns === 0 && (
+        <div className="mt-4 flex items-start gap-3 rounded-[14px] border border-border/70 bg-surface/60 px-4 py-3 text-[13px] text-fg-muted">
+          <Info size={16} className="mt-0.5 shrink-0 text-select" />
+          <p>还没有运行记录。运行一次任务后，这里会展示真实统计：成功率、耗时、Token、成本与工具排行。</p>
+        </div>
+      )}
+
       <div className="mt-4">
         <StatsBand className="rounded-none! shadow-none!" stats={[
           { value: metrics.totalRuns, label: "总运行次数" },
@@ -81,7 +89,7 @@ export function MetricsView({ metrics, sessionCount }: { metrics: Metrics; sessi
           comparison="较前 7 天"
         />
         <StatCard label="工具调用" value={totalCalls} deltaLabel={okCalls + " 次成功"} goodDirection="up" />
-        <StatCard label="子 Agent 委派" value={metrics.subRuns} deltaLabel="只读嵌套执行" />
+        <StatCard label="子任务委派" value={metrics.subRuns} deltaLabel="只读嵌套执行" />
         <StatCard label="生成产物" value={metrics.artifacts}
           deltaLabel={"记忆 " + metrics.memoryCount + " · 会话 " + sessionCount + " · 审批 " + metrics.approvals} />
       </div>

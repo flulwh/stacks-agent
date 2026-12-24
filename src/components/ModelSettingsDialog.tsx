@@ -123,7 +123,7 @@ export function ModelSettingsDialog({ settings, onSettings, onClose }: Props) {
                   const on = p.id === activeId;
                   return (
                     <div key={p.id} className={"flex shrink-0 items-center gap-1 rounded-lg border pl-1 pr-1 md:w-full " + (on ? "border-select bg-surface" : "border-transparent hover:bg-surface/60")}>
-                      <button onClick={() => { setActiveId(p.id); }} aria-current={on ? "true" : undefined} className="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-left text-[13px]">
+                      <button onClick={() => { setActiveId(p.id); }} aria-current={on ? "true" : undefined} className="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-left text-[13px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]">
                         <span className="min-w-0 flex-1">
                           <span className="block max-w-[140px] truncate font-medium text-fg md:max-w-none">{p.name}</span>
                           <span className="block max-w-[140px] truncate font-mono text-[11px] text-fg-subtle md:max-w-none">{p.model}</span>
@@ -131,7 +131,7 @@ export function ModelSettingsDialog({ settings, onSettings, onClose }: Props) {
                         {p.apiKey && <Check size={13} className="shrink-0 text-success" aria-label="已配置密钥" />}
                       </button>
                       {providers.length > 1 && (
-                        <button aria-label={"删除 " + p.name} onClick={() => removeProvider(p.id)} className="grid size-11 shrink-0 place-items-center rounded-lg text-fg-subtle hover:text-danger md:size-9">
+                        <button aria-label={"删除 " + p.name} onClick={() => removeProvider(p.id)} className="grid size-11 shrink-0 place-items-center rounded-lg text-fg-subtle hover:text-danger md:size-9 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]">
                           <Trash2 size={14} />
                         </button>
                       )}
@@ -179,7 +179,7 @@ export function ModelSettingsDialog({ settings, onSettings, onClose }: Props) {
                     <Input id="provider-models" value={active.models.join(", ")} onValueChange={(v) => patchActive({ models: v.split(",").map((s) => s.trim()).filter(Boolean) })} size="md" />
                     <div className="flex flex-wrap gap-2 pt-1">
                       {active.models.map((m) => (
-                        <button key={m} onClick={() => patchActive({ model: m })} aria-pressed={m === active.model} className="min-h-8 rounded-md">
+                        <button key={m} onClick={() => patchActive({ model: m })} aria-pressed={m === active.model} className="min-h-8 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]">
                           <Badge tone={m === active.model ? "accent" : "neutral"} size="sm">{m}</Badge>
                         </button>
                       ))}

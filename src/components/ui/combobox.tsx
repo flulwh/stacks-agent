@@ -40,6 +40,9 @@ export interface ComboboxProps {
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
+  /** Fires with the raw field text so parents can drive async results (e.g. cross-cutting search). */
+  onQueryChange?: (query: string) => void;
+  onSubmit?: (query: string) => void;
   label?: ReactNode;
   /** Helper text under the field. An error message takes its place. */
   hint?: ReactNode;
@@ -108,6 +111,8 @@ export function Combobox({
   open: openProp,
   defaultOpen = false,
   onOpenChange,
+  onQueryChange,
+  onSubmit,
   label,
   hint,
   error,
@@ -194,7 +199,12 @@ export function Combobox({
     } else if (k === "Enter") {
       if (!open) return;
       e.preventDefault();
-      choose(highlighted);
+      const highlightedOption = flat[highlighted];
+      if (highlighted >= 0 && highlightedOption && !highlightedOption.disabled) {
+        choose(highlighted);
+      } else if (onSubmit && (query ?? "").trim()) {
+        onSubmit((query ?? "").trim());
+      }
     } else if (k === "Escape") {
       if (open) {
         e.preventDefault();
@@ -297,6 +307,7 @@ export function Combobox({
               setQuery(e.target.value);
               setActive(-1);
               setOpen(true);
+              onQueryChange?.(e.target.value);
             }}
             onFocus={(e) => e.target.select()}
             onClick={() => setOpen(true)}

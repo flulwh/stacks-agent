@@ -10,7 +10,6 @@ import { StepSlider } from "./ui/step-slider";
 import { Switch } from "./ui/switch";
 import { Badge } from "./ui/badge";
 import { Progress } from "./ui/progress";
-import { CopyButton } from "./ui/copy-button";
 import { CopyField } from "./ui/copy-field";
 import { IconButton } from "./ui/icon-button";
 import { Breadcrumbs } from "./ui/breadcrumbs";
@@ -19,10 +18,10 @@ import { CurrencyInput } from "./ui/currency-input";
 import { RadioGroup } from "./ui/radio-group";
 import { SearchInput } from "./ui/search-input";
 import { Accordion } from "./ui/accordion";
-import { Skeleton } from "./ui/skeleton";
 import { Tabs } from "./ui/tabs";
 import { MemoryPanel } from "./MemoryPanel";
 import { AuditPanel } from "./AuditPanel";
+import { FileEditor } from "./FileEditor";
 import type { ApprovalPolicyRule, ApprovalRecord, MemoryEntry, PolicyAction, Settings, ToolSpec, WorkspaceNode } from "../types";
 import { Plus, Trash2 } from "lucide-react";
 
@@ -64,8 +63,8 @@ function toTree(nodes: WorkspaceNode[]): { id: string; label: string; icon?: Rea
   }));
 }
 
-function flattenFiles(nodes: WorkspaceNode[], prefix = ""): string[] {
-  return nodes.flatMap((n) => n.type === "file" ? [prefix + n.path] : flattenFiles(n.children || [], prefix + n.path + "/"));
+function flattenFiles(nodes: WorkspaceNode[]): string[] {
+  return nodes.flatMap((n) => (n.type === "file" ? [n.path] : flattenFiles(n.children || [])));
 }
 
 interface Props {
@@ -79,14 +78,23 @@ interface Props {
   tools: ToolSpec[];
   tokens: number;
   memory: MemoryEntry[];
+  memoryLoading?: boolean;
   approvals: ApprovalRecord[];
   onAddMemory: (key: string, value: string, tags: string[]) => Promise<void>;
   onDeleteMemory: (id: string) => Promise<void>;
+  onUpdateMemory?: (id: string, patch: { key?: string; value?: string; tags?: string[] }) => Promise<void>;
+  onFilesChanged?: () => void;
+  onFileDeleted?: (path: string) => void;
+  onFileSaved?: (path: string, content: string) => void;
+  tab?: string;
+  onTab?: (tab: string) => void;
   onClose?: () => void;
 }
 
-export function Inspector({ workspace, selectedFile, fileContent, fileLoading, onSelectFile, settings, onSettings, tools, tokens, memory, approvals, onAddMemory, onDeleteMemory, onClose }: Props) {
-  const [tab, setTab] = useState("files");
+export function Inspector({ workspace, selectedFile, fileContent, fileLoading, onSelectFile, settings, onSettings, tools, tokens, memory, memoryLoading, approvals, onAddMemory, onDeleteMemory, onUpdateMemory, onFilesChanged, onFileDeleted, onFileSaved, tab: externalTab, onTab, onClose }: Props) {
+  const [internalTab, setInternalTab] = useState("files");
+  const tab = externalTab ?? internalTab;
+  const setTab = (v: string) => { if (onTab) onTab(v); else setInternalTab(v); };
   const [toolQuery, setToolQuery] = useState("");
   const [versions, setVersions] = useState<{ version: number; ts: number; size: number }[]>([]);
   const [preview, setPreview] = useState<{ version: number; content: string } | null>(null);
@@ -97,8 +105,8 @@ export function Inspector({ workspace, selectedFile, fileContent, fileLoading, o
   }, [selectedFile, fileContent]);
   const items = toTree(workspace);
   const files = useMemo(() => flattenFiles(workspace), [workspace]);
-  const shortcuts = useMemo(() => ["/README.md", "/data/", "/docs/", "/src/", "/config/"]
-    .map((dir) => files.find((f) => f.startsWith(dir)))
+  const shortcuts = useMemo(() => ["README.md", "data/", "docs/", "src/", "config/"]
+    .map((dir) => files.find((f) => f === dir || f.startsWith(dir)))
     .filter((f): f is string => Boolean(f)), [files]);
   const ext = selectedFile.split(".").pop() || "text";
   const lang = ext === "ts" ? "ts" : ext === "json" ? "json" : "text";
@@ -139,7 +147,7 @@ export function Inspector({ workspace, selectedFile, fileContent, fileLoading, o
               <div className="grid grid-cols-1 gap-1">
                 {shortcuts.map((p) => (
                   <button key={p} onClick={() => onSelectFile(p)}
-                    className="flex min-h-9 items-center gap-2 rounded-md px-2 text-left font-mono text-[12px] text-fg-muted hover:bg-surface hover:text-fg">
+                    className="flex min-h-9 items-center gap-2 rounded-md px-2 text-left font-mono text-[12px] text-fg-muted hover:bg-surface hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]">
                     <FolderOpen size={13} className="shrink-0 text-fg-subtle" />
                     <span className="truncate">{p}</span>
                     <ChevronRight size={12} className="ml-auto shrink-0 opacity-40" />
@@ -150,24 +158,28 @@ export function Inspector({ workspace, selectedFile, fileContent, fileLoading, o
 
             <div className="space-y-2 border-t border-border pt-4">
               <Breadcrumbs items={selectedFile.split("/").map((label) => ({ label }))} separator="slash" onNavigate={() => {}} />
-              <div className="flex items-center justify-between">
-                <span className="truncate font-mono text-[12px] text-fg">{selectedFile}</span>
-                <CopyButton value={fileContent} label="复制" size="sm" />
-              </div>
-              {fileLoading ? (
-                <div className="space-y-2 py-2"><Skeleton width="85%" /><Skeleton width="60%" /><Skeleton width="92%" /></div>
+              {preview ? (
+                <>
+                  <div className="flex items-center justify-between">
+                    <span className="truncate font-mono text-[12px] text-fg">{selectedFile} · v{preview.version}</span>
+                    <button className="text-[12px] text-fg-muted underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]" onClick={() => setPreview(null)}>回到当前</button>
+                  </div>
+                  <CodeBlock code={preview.content} language={lang} title={selectedFile + " · v" + preview.version} lineNumbers maxHeight={440} wrap />
+                </>
               ) : (
-                <CodeBlock code={preview ? preview.content : fileContent} language={lang} title={preview ? selectedFile + " · v" + preview.version : selectedFile} lineNumbers maxHeight={440} wrap />
+                <FileEditor path={selectedFile} content={fileContent} loading={!!fileLoading}
+                  onChanged={(path, content) => { onFileSaved?.(path, content); onFilesChanged?.(); }}
+                  onDeleted={(path) => { setPreview(null); onFileDeleted?.(path); onFilesChanged?.(); }} />
               )}
               {versions.length > 0 && (
                 <div className="space-y-1 border-t border-border pt-3">
                   <div className="flex items-center justify-between text-[11px] text-fg-subtle">
                     <span>版本历史 · {versions.length}</span>
-                    {preview && <button className="text-fg-muted hover:text-fg" onClick={() => setPreview(null)}>回到当前</button>}
+                    {preview && <button className="text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]" onClick={() => setPreview(null)}>回到当前</button>}
                   </div>
                   {versions.slice(0, 6).map((v) => (
                     <button key={v.version} onClick={async () => { const r = await api.version(selectedFile, v.version); setPreview({ version: r.version, content: r.content }); }}
-                      className={"flex min-h-7 w-full items-center gap-2 rounded px-1.5 text-left font-mono text-[11px] " + (preview?.version === v.version ? "bg-surface text-fg" : "text-fg-muted hover:bg-surface/60")}>
+                      className={"flex min-h-7 w-full items-center gap-2 rounded px-1.5 text-left font-mono text-[11px] " + (preview?.version === v.version ? "bg-surface text-fg" : "text-fg-muted hover:bg-surface/60") + " focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"}>
                       <span className="w-6">v{v.version}</span>
                       <span className="flex-1 truncate">{new Date(v.ts).toLocaleString("zh-CN", { hour12: false })}</span>
                       <span className="text-fg-subtle">{v.size} B</span>
@@ -183,7 +195,7 @@ export function Inspector({ workspace, selectedFile, fileContent, fileLoading, o
           <div className="space-y-5 p-4">
             <StepSlider levels={[{ value: "fast", label: "快速" }, { value: "balanced", label: "均衡" }, { value: "deep", label: "深入" }, { value: "max", label: "极致" }]} value={settings.reasoningEffort || settings.effort}
               onValueChange={(v) => onSettings({ reasoningEffort: v as Settings["reasoningEffort"] })}
-              label="推理强度" help="映射为各协议的 reasoning_effort / thinking budget，并控制规划步骤与子 Agent 委派" recommended="balanced" recommendedLabel="推荐" />
+              label="推理强度" help="映射为各协议的 reasoning_effort / thinking budget，并控制规划步骤与子任务委派" recommended="balanced" recommendedLabel="推荐" />
             <RadioGroup size="sm" layout="list" label="推理引擎" value={settings.provider}
               onValueChange={(v) => onSettings({ provider: v })}
               options={[
@@ -235,7 +247,7 @@ export function Inspector({ workspace, selectedFile, fileContent, fileLoading, o
                     const next: ApprovalPolicyRule[] = [...(settings.approvalPolicy || []), { id: "pol-" + Date.now(), tool: "fs.write", pathGlob: "docs/**", action: "allow" as PolicyAction, note: "文档目录写入自动放行" }];
                     onSettings({ approvalPolicy: next });
                   }}
-                  className="inline-flex items-center gap-1 text-[12px] text-fg-muted hover:text-fg"
+                  className="inline-flex items-center gap-1 text-[12px] text-fg-muted hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
                 ><Plus size={12} />添加规则</button>
               </div>
               {(settings.approvalPolicy || []).length === 0 && <p className="text-[11px] text-fg-subtle">尚无规则，默认高风险工具需人工确认。</p>}
@@ -251,9 +263,9 @@ export function Inspector({ workspace, selectedFile, fileContent, fileLoading, o
                         const next = (settings.approvalPolicy || []).map((r) => r.id === rule.id ? { ...r, action: nextAction } : r);
                         onSettings({ approvalPolicy: next });
                       }}
-                      className={"rounded px-1.5 py-0.5 font-medium " + (rule.action === "allow" ? "bg-success/15 text-success-text" : rule.action === "deny" ? "bg-danger/15 text-danger-text" : "bg-warning/15 text-warning-text")}
+                      className={"rounded px-1.5 py-0.5 font-medium " + (rule.action === "allow" ? "bg-success/15 text-success-text" : rule.action === "deny" ? "bg-danger/15 text-danger-text" : "bg-warning/15 text-warning-text") + " focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"}
                     >{rule.action === "allow" ? "放行" : rule.action === "deny" ? "拒绝" : "询问"}</button>
-                    <button aria-label="删除规则" onClick={() => onSettings({ approvalPolicy: (settings.approvalPolicy || []).filter((r) => r.id !== rule.id) })} className="text-fg-subtle hover:text-danger"><Trash2 size={12} /></button>
+                    <button aria-label="删除规则" onClick={() => onSettings({ approvalPolicy: (settings.approvalPolicy || []).filter((r) => r.id !== rule.id) })} className="text-fg-subtle hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"><Trash2 size={12} /></button>
                   </div>
                 ))}
               </div>
@@ -299,7 +311,7 @@ export function Inspector({ workspace, selectedFile, fileContent, fileLoading, o
           </div>
         )}
 
-        {tab === "memory" && <MemoryPanel memory={memory} onAdd={onAddMemory} onDelete={onDeleteMemory} />}
+        {tab === "memory" && <MemoryPanel memory={memory} loading={memoryLoading} onAdd={onAddMemory} onDelete={onDeleteMemory} onUpdate={onUpdateMemory} />}
         {tab === "audit" && <AuditPanel approvals={approvals} />}
       </div>
     </aside>

@@ -17,11 +17,19 @@ const STATUS_MAP: Record<ApprovalRecord["status"], { label: string; status: "don
 export function AuditPanel({ approvals }: { approvals: ApprovalRecord[] }) {
   const [filter, setFilter] = useState<string[]>([]);
   const rows = approvals.filter((a) => filter.length === 0 || filter.includes(a.status));
+  const allowed = approvals.filter((a) => a.status === "once" || a.status === "always").length;
+  const denied = approvals.filter((a) => a.status === "denied").length;
+  const pending = approvals.filter((a) => a.status === "pending").length;
   return (
     <div className="space-y-3 p-4">
       <div className="flex items-center justify-between text-[12px] text-fg-muted">
         <span>审批审计</span>
         <span className="font-mono text-[11px] text-fg-subtle">{approvals.length} 条</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-2 text-[12px] text-fg-muted">
+        <span className="rounded-full bg-success/10 px-2 py-0.5 font-mono text-[11px] text-success-text">✓ {allowed} 允许</span>
+        <span className="rounded-full bg-danger/10 px-2 py-0.5 font-mono text-[11px] text-danger-text">✕ {denied} 拒绝</span>
+        {pending > 0 && <span className="rounded-full bg-warning/10 px-2 py-0.5 font-mono text-[11px] text-warning-text">⏳ {pending} 待确认</span>}
       </div>
       <FilterChips size="sm" options={[
         { value: "once", label: "允许一次" }, { value: "always", label: "始终允许" }, { value: "denied", label: "已拒绝" },

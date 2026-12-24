@@ -1,6 +1,6 @@
 # Stacks Agent
 
-基于 [UI Stacks](https://uistacks.dev) 真实组件构建的「工具优先」Agent 工作台：简洁克制的单色界面，底层是本地优先（local-first）的可审计执行引擎。
+基于 [UI Stacks](https://uistacks.dev) 真实组件构建的「工具优先」本地工作台：简洁克制的单色界面，底层是本地优先的可审计执行引擎。
 
 ## 启动
 
@@ -18,7 +18,7 @@ npm run dev
 ## 界面与规范
 
 - 52 个 UI Stacks 真实组件通过 `npx shadcn add https://uistacks.dev/r/<slug>` 安装到 `src/components/ui/`，未手搓替代；组件使用官方 CSS 变量 token，不写死色板（含紫色硬编码的组件已替换为语义 token 并中文化）。
-- 关键 Agent 组件：`ApprovalRequest`（高风险人工审批）、`GenerationProgress`（分步执行与流式输出）、`Timeline` + `Pagination`（事件轨迹）、`TreeView` + `CodeBlock`（沙箱文件树与预览）、`MetricStrip` / `GroupedBar` / `Leaderboard` / `RingStats` / `DonutChart`（可观测性）、`StepSlider` / `Switch` / `Popover`（执行策略配置）。
+- 关键工作区组件：`ApprovalRequest`（高风险人工审批）、`GenerationProgress`（分步执行与流式输出）、`Timeline` + `Pagination`（事件轨迹）、`TreeView` + `CodeBlock`（沙箱文件树与预览）、`MetricStrip` / `GroupedBar` / `Leaderboard` / `RingStats` / `DonutChart`（可观测性）、`StepSlider` / `Switch` / `Popover`（执行策略配置）。
 - 交互组件：`CommandPalette` 式 `Combobox`（⌘K 命令面板：操作 / 会话 / 任务模板）、`SplitButton`（运行 / 先审阅计划 ⌘⇧↵）、`ChipInput`（任务上下文标签，规划时注入）、`InlineEdit`（会话重命名）、`Breadcrumbs` + `Pagination`、`BellButton`（待审批提醒）、`FilterChips` + `DateChip` + `Checkbox` / `RadioGroup` / `NumberInput`（计划审阅与筛选）、`Accordion` + `CodeBlock`（逐步参数审阅与勾选跳过）、`CopyField` / `Tooltip` / `Avatar` / `AvatarStack`。
 - 功能闭环：计划预演与审阅（勾选步骤 / 跳过 / 重算 / 按计划运行）、长期记忆（增删改查并在规划时注入上下文）、审批中心、审计日志、指标页（7/14 天真实事件统计）、会话重命名与筛选、工作区抽屉 5 个标签（文件 / 策略 / 工具 / 记忆 / 审计）。
 - 遵循大厂设计规范：8px 间距基数、M3 断点（<840 单栏会话抽屉 / ≥840 双栏）、编辑式文档流、工作区按需抽屉、细分隔线密度布局、Lucide 图标、44px 触控目标友好、无紫色渐变与卡片套卡片。`npx impeccable detect` 桌面 1440×900 与移动 390×844 均为 0 项反模式。
@@ -29,7 +29,7 @@ npm run dev
 
 - **Planner–Executor 循环**：意图识别生成可审查计划；填入 OpenAI 兼容端点与 API Key 后可切换为 LLM 规划与总结，默认使用本地规划器，零密钥即可完整运行。
 - **10 个受控工具**：`fs.list` / `fs.read` / `fs.write` / `data.query` / `code.eval` / `memory.save` / `memory.recall` / `http.fetch` / `shell.exec` / `agent.delegate`。高风险工具（写文件、外网请求、Shell）在 SSE 中发出 `approval.required`，由 `ApprovalRequest` 请求人工批准，支持「一次 / 始终 / 拒绝」与 4 分钟超时。
-- **子 Agent 委派**：`agent.delegate` 启动只读嵌套子运行，限制深度与读取源数量，结果作为证据回到主运行。
+- **子任务委派**：`agent.delegate` 启动只读嵌套子运行，限制深度与读取源数量，结果作为证据回到主运行。
 - **安全边界**：`safeResolve` 阻止路径穿越；`http.fetch` 拦截私网地址；`shell.exec` 严格命令白名单；`code.eval` 使用 `node:vm` 超时 400ms；预算上限与取消信号生效。
 - **持久化与流式**：所有事件与会话落盘 `data/`，SSE (`GET /api/runs/:id/stream`) 支持断线重放，指标页由真实事件聚合。
 
@@ -71,7 +71,7 @@ npm run dev
 - **审批策略引擎**：工具 + 路径 glob 规则（放行 / 询问 / 拒绝），在「工作区 → 策略」里可增删改，按顺序匹配；白名单校验仍生效。
 - **预算与步数熔断**：执行前/中核算 `budgetUsd` 与 `maxSteps`，超限触发 `system.alert` 并终止运行。
 - **任务模板**：从头部模板按钮选择模板、填参数生成最终任务描述（`tpl-sales` / `tpl-incident` / `tpl-audit` / `tpl-fetch` / `tpl-memory`）。
-- **子 Agent 执行图**：`agent.delegate` 的 `subrun.start/done` 渲染为执行图，可下钻、可从步骤分支。
+- **子任务执行图**：`agent.delegate` 的 `subrun.start/done` 渲染为执行图，可下钻、可从步骤分支。
 - **产物版本化**：每次写入生成不可变版本 blob（`data/versions/`），在「文件」页查看历史并预览旧版本。
 - **错误诊断**：工具失败按 路径越界 / JSON 解析 / 白名单拒绝 / 超时 / 文件缺失 分类并在步骤卡片内给出修复建议。
 - **会话导入导出**：导出自动剔除 `apiKey`，导入时做 schema 校验。

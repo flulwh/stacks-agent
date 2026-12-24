@@ -34,7 +34,7 @@ export const TOOL_SPECS: ToolSpec[] = [
   { name: "memory.recall", category: "memory", title: "检索记忆", description: "按关键词与标签召回历史事实", risk: "low", params: { query: "查询词" } },
   { name: "http.fetch", category: "network", title: "抓取网页", description: "GET 公网 URL（需审批，私网地址被拦截）", risk: "high", params: { url: "https://..." } },
   { name: "shell.exec", category: "system", title: "运行命令", description: "白名单只读命令（需审批）", risk: "high", params: { command: "白名单命令" } },
-  { name: "agent.delegate", category: "orchestration", title: "委派子 Agent", description: "派发只读子任务并汇总发现", risk: "low", params: { goal: "子任务目标", focus: "关注的文件路径" } },
+  { name: "agent.delegate", category: "orchestration", title: "委派子任务", description: "派发只读子任务组并汇总发现", risk: "low", params: { goal: "子任务目标", focus: "关注的文件路径" } },
 ];
 
 function parseCsv(text: string): Record<string, string>[] {
@@ -212,7 +212,7 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
         if ((ctx.depth || 0) >= 1) throw new Error("Nested delegation is disabled");
         const goal = String(args.goal || "");
         const subRunId = uid("sub");
-        ctx.emit?.("subrun.start", { title: "派发子 Agent", message: goal, data: { parentRunId: ctx.runId, subRunId, stepId: ctx.stepId } });
+        ctx.emit?.("subrun.start", { title: "派发子任务", message: goal, data: { parentRunId: ctx.runId, subRunId, stepId: ctx.stepId } });
         const focus = Array.isArray(args.focus) ? args.focus.map(String) : [];
         const findings: string[] = [];
         const targets = focus.length ? focus : ["README.md", "data/sales.csv", "data/incidents.json", "src/analytics.ts"];
@@ -229,12 +229,12 @@ export async function executeTool(name: string, args: Record<string, unknown>, c
             findings.push(target + ": unavailable (" + (e as Error).message + ")");
           }
         }
-        const childRun = { steps, summary: "子 Agent 围绕「" + goal + "」核查了 " + steps + " 个来源。", findings, parentRunId: ctx.runId, subRunId };
-        ctx.emit?.("subrun.done", { title: "子 Agent 完成", message: childRun.summary, data: { parentRunId: ctx.runId, subRunId, steps, findings, stepId: ctx.stepId } });
+        const childRun = { steps, summary: "子任务围绕「" + goal + "」核查了 " + steps + " 个来源。", findings, parentRunId: ctx.runId, subRunId };
+        ctx.emit?.("subrun.done", { title: "子任务完成", message: childRun.summary, data: { parentRunId: ctx.runId, subRunId, steps, findings, stepId: ctx.stepId } });
         result = {
           ok: true,
           data: { goal, findings },
-          preview: "Sub-agent checked " + steps + " sources for: " + goal,
+          preview: "Sub-task checked " + steps + " sources for: " + goal,
           childRun,
         };
         break;

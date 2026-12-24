@@ -430,4 +430,79 @@ export class RunEngine {
   versionContent(relPath: string, version: number) {
     return readVersion(relPath, version);
   }
+
+  duplicateSession(id: string): SessionRecord | null {
+    const src = this.getSession(id);
+    if (!src) return null;
+    const copy: SessionRecord = {
+      id: uid("ses"),
+      title: (src.title + "（副本）").slice(0, 80),
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      runs: src.runs.map((r) => ({
+        ...r,
+        id: uid("run"),
+        sessionId: "",
+        events: r.events.map((e) => ({ ...e, id: uid("evt"), runId: "", sessionId: "" })),
+        checkpoints: (r.checkpoints || []).map((c) => ({ ...c, runId: "" })),
+      })),
+    };
+    copy.runs.forEach((r) => {
+      r.sessionId = copy.id;
+      r.events.forEach((e) => { e.runId = r.id; e.sessionId = copy.id; });
+      (r.checkpoints || []).forEach((c) => { c.runId = r.id; });
+    });
+    this.sessions.push(copy);
+    this.persist();
+    return copy;
+  }
+
+  retryRun(runId: string): RunRecord | null {
+    const run = this.findRun(runId);
+    if (!run) return null;
+    if (run.status === "running" || run.status === "awaiting_approval") return null;
+    return this.startRun(run.sessionId, run.prompt, {
+      plan: run.plan,
+      context: [],
+    });
+  }
+
+  updateMemory(id: string, patch: { key?: string; value?: string; tags?: string[] }): MemoryEntry | null {
+    const entries = loadMemory();
+    const idx = entries.findIndex((m) => m.id === id);
+    if (idx < 0) return null;
+    const cur = entries[idx];
+    const next: MemoryEntry = {
+      ...cur,
+      key: patch.key !== undefined ? patch.key.trim().slice(0, 80) || cur.key : cur.key,
+      value: patch.value !== undefined ? patch.value.trim().slice(0, 2000) || cur.value : cur.value,
+      tags: patch.tags !== undefined ? patch.tags.filter(Boolean).slice(0, 8) : cur.tags,
+    };
+    entries[idx] = next;
+    saveMemory(entries);
+    return next;
+  }
+
+  searchAll(query: string) {
+    const q = String(query || "").trim().toLowerCase();
+    if (!q) return { sessions: [], runs: [], memory: [], files: [] as string[] };
+    const sessions = this.sessions
+      .filter((s) => s.title.toLowerCase().includes(q))
+      .slice(0, 8)
+      .map((s) => ({ id: s.id, title: s.title, runs: s.runs.length, updatedAt: s.updatedAt }));
+    const runs: { id: string; sessionId: string; prompt: string; status: string; createdAt: number }[] = [];
+    for (const s of this.sessions) {
+      for (const r of s.runs) {
+        if (r.prompt.toLowerCase().includes(q) || (r.answer || "").toLowerCase().includes(q)) {
+          runs.push({ id: r.id, sessionId: s.id, prompt: r.prompt, status: r.status, createdAt: r.createdAt });
+        }
+      }
+    }
+    runs.sort((a, b) => b.createdAt - a.createdAt);
+    const memory = loadMemory()
+      .filter((m) => (m.key + " " + m.value + " " + m.tags.join(" ")).toLowerCase().includes(q))
+      .slice(0, 8)
+      .map((m) => ({ id: m.id, key: m.key, value: m.value.slice(0, 120), tags: m.tags }));
+    return { sessions, runs: runs.slice(0, 12), memory, files: [] as string[] };
+  }
 }
