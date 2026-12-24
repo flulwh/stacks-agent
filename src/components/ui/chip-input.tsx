@@ -23,6 +23,8 @@ export interface ChipInputSuggestion {
 }
 
 export interface ChipInputProps {
+  /** "md" (default): 40 px tall. "sm": 32 px, slimmer chips and text. */
+  size?: "md" | "sm";
   value?: string[];
   defaultValue?: string[];
   onValueChange?: (value: string[]) => void;
@@ -50,6 +52,7 @@ const EMAILS = /[^\s<>,;"'()]+@[^\s<>,;"'()]+/g;
 const icon16 = { size: 16, strokeWidth: 1.5 } as const;
 
 export function ChipInput({
+  size = "md",
   value,
   defaultValue,
   onValueChange,
@@ -212,7 +215,9 @@ export function ChipInput({
               inputRef.current?.focus();
             }
           }}
-          className={`flex min-h-10 w-full flex-wrap items-center gap-1.5 rounded-[14px] bg-surface p-1.5 transition-[box-shadow] duration-150 has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-offset-2 has-[input:focus-visible]:ring-offset-[var(--bg)] ${
+          className={`flex w-full flex-wrap items-center gap-1.5 bg-surface transition-[box-shadow] duration-150 has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-offset-2 has-[input:focus-visible]:ring-offset-[var(--bg)] ${
+            size === "sm" ? "min-h-8 rounded-[10px] p-1" : "min-h-10 rounded-[14px] p-1.5"
+          } ${
             red ? "shadow-[0_0_0_1px_var(--danger)] has-[input:focus-visible]:ring-[var(--danger)]" : "shadow-[var(--shadow-control)] has-[input:focus-visible]:ring-[var(--select)]"
           } ${disabled ? "cursor-not-allowed" : "cursor-text"}`}
         >
@@ -228,7 +233,7 @@ export function ChipInput({
                   animate={{ opacity: 1, scale: 1 }}
                   exit={pop}
                   transition={spring}
-                  className={`inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 rounded-full pr-1 text-[13px] leading-5 transition-shadow duration-150 ${avatars ? "pl-0.5" : "pl-2.5"} ${
+                  className={`inline-flex ${size === "sm" ? "h-6 text-[12px] leading-4" : "h-7 text-[13px] leading-5"} min-w-0 max-w-full items-center gap-1.5 rounded-full pr-1 transition-shadow duration-150 ${avatars ? "pl-0.5" : size === "sm" ? "pl-2" : "pl-2.5"} ${
                     bad ? "bg-danger-soft text-danger-text" : "bg-muted text-fg"
                   } ${selected === i ? "shadow-[0_0_0_2px_var(--select)]" : flash === key(c) ? "shadow-[0_0_0_2px_var(--track-strong)]" : ""}`}
                 >
@@ -289,7 +294,7 @@ export function ChipInput({
               setSelected(null);
               if (text.trim()) add([text]);
             }}
-            className="h-7 min-w-[120px] flex-1 bg-transparent px-1.5 text-[14px] leading-5 text-fg outline-none placeholder:text-fg-subtle disabled:cursor-not-allowed"
+            className={`h-7 min-w-[120px] flex-1 bg-transparent px-1.5 text-fg outline-none placeholder:text-fg-subtle disabled:cursor-not-allowed ${size === "sm" ? "text-[13px] leading-[18px]" : "text-[14px] leading-5"}`}
           />
         </div>
 

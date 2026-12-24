@@ -15,6 +15,11 @@ import { Tooltip } from "./ui/tooltip";
 import { DialogShell } from "./ui/dialog-shell";
 import type { RunPlan } from "../types";
 
+/** Mark steps as irreversible vs. reversible so the user can see the blast radius before approving. */
+function irreversibleTool(tool: string) {
+  return tool === "shell.exec" || tool === "fs.write";
+}
+
 interface Props {
   prompt: string;
   plan: RunPlan;
@@ -33,9 +38,10 @@ export function PlanReview({ prompt, plan: initialPlan, loading, onConfirm, onCa
   const [draftError, setDraftError] = useState("");
   const [filter, setFilter] = useState<string[]>([]);
   const visible = useMemo(() => plan.steps.filter((s) => {
-    if (filter.includes("high")) return s.risk === "high";
-    if (filter.includes("low")) return s.risk === "low";
-    return true;
+    const high = filter.includes("high") ? s.risk === "high" : true;
+    const low = filter.includes("low") ? s.risk === "low" : true;
+    const irreversible = filter.includes("irreversible") ? irreversibleTool(s.tool) : true;
+    return high && low && irreversible;
   }), [plan.steps, filter]);
 
   const items: AccordionItem[] = visible.map((s) => ({
@@ -47,6 +53,7 @@ export function PlanReview({ prompt, plan: initialPlan, loading, onConfirm, onCa
         <div className="flex flex-wrap items-center gap-2">
           <code className="font-mono text-[12px] text-fg">{s.tool}</code>
           <Badge tone={s.risk === "high" ? "warning" : "neutral"} size="sm">{s.risk === "high" ? "需人工审批" : "自动放行"}</Badge>
+          <Badge tone={irreversibleTool(s.tool) ? "danger" : "neutral"} variant={irreversibleTool(s.tool) ? "solid" : "outline"} size="sm">{irreversibleTool(s.tool) ? "不可逆" : "可逆"}</Badge>
           {s.optional && <Badge variant="outline" size="sm">可选</Badge>}
           <span className="ml-auto font-mono text-[11px] text-fg-subtle">{s.id}</span>
         </div>
@@ -61,6 +68,7 @@ export function PlanReview({ prompt, plan: initialPlan, loading, onConfirm, onCa
 
   const skipSteps = plan.steps.filter((s) => !enabled.includes(s.id)).map((s) => s.id);
   const highCount = plan.steps.filter((s) => s.risk === "high" && enabled.includes(s.id)).length;
+  const irreversibleCount = plan.steps.filter((s) => irreversibleTool(s.tool) && enabled.includes(s.id)).length;
 
   return (
     <DialogShell
@@ -84,6 +92,11 @@ export function PlanReview({ prompt, plan: initialPlan, loading, onConfirm, onCa
             已选 <span className="font-mono text-fg">{enabled.length}</span> 步
             {skipSteps.length > 0 && <> · 跳过 <span className="font-mono text-fg">{skipSteps.join(", ")}</span></>}
             {highCount > 0 && <span className="ml-2 inline-flex items-center gap-1 text-warning-text"><ShieldAlert size={13} /> {highCount} 步将在执行前请求确认</span>}
+            {irreversibleCount > 0 && (
+              <span className="ml-2 inline-flex items-center gap-1 text-danger-text" role="alert">
+                <ShieldAlert size={13} /> {irreversibleCount} 步不可回滚（将被直接执行，请仔细核对）
+              </span>
+            )}
           </span>
           <div className="flex items-center gap-2">
             <Button size="md" variant="outline" className="min-h-11 flex-1 sm:min-h-0 sm:flex-none" onClick={onCancel}>返回修改</Button>
@@ -100,6 +113,7 @@ export function PlanReview({ prompt, plan: initialPlan, loading, onConfirm, onCa
           { value: highCount, label: "需审批" },
           { value: plan.estimatedSeconds, label: "预估耗时", suffix: "s" },
           { value: plan.estimatedCost, decimals: 4, label: "预估成本", prefix: "$" },
+          { value: irreversibleCount, label: "不可逆步骤" },
         ]} />
 
         <section className="space-y-3" aria-label="计划步骤">
@@ -108,6 +122,7 @@ export function PlanReview({ prompt, plan: initialPlan, loading, onConfirm, onCa
             <FilterChips size="sm" options={[
               { value: "high", label: "需审批", count: plan.steps.filter((s) => s.risk === "high").length },
               { value: "low", label: "自动", count: plan.steps.filter((s) => s.risk === "low").length },
+              { value: "irreversible", label: "不可逆", count: plan.steps.filter((s) => irreversibleTool(s.tool)).length },
             ]} value={filter} onValueChange={setFilter} />
           </div>
           {visible.length === 0 ? (
@@ -132,7 +147,7 @@ export function PlanReview({ prompt, plan: initialPlan, loading, onConfirm, onCa
               trailing: (
                 <button
                   onClick={() => { setEditing(editing === s.id ? null : s.id); setDraftTitle(s.title); setDraftArgs(JSON.stringify(s.args, null, 2)); setDraftError(""); }}
-                  className="inline-flex min-h-11 items-center rounded-lg px-2 text-[12px] text-fg-muted hover:text-fg sm:min-h-8"
+                  className="inline-flex min-h-11 items-center rounded-lg px-2 text-[12px] text-fg-muted hover:text-fg sm:min-h-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"
                 >{editing === s.id ? "收起" : "编辑"}</button>
               ),
             }))}

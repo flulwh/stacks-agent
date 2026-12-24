@@ -117,9 +117,9 @@ export function seedWorkspace() {
   ensureDir(WORKSPACE_DIR);
   const files: Record<string, string> = {
     "README.md": [
-      "# Northwind Ops · Agent Sandbox",
+      "# Northwind Ops · 沙箱",
       "",
-      "This workspace is the real filesystem that Stacks Agent reads and writes.",
+      "This workspace is the real filesystem that this workbench reads and writes.",
       "Every file operation is scoped to this directory and recorded in the run trace.",
       "",
       "## Datasets",
@@ -261,7 +261,7 @@ export function seedTemplates(): TaskTemplate[] {
   if (!fs.existsSync(TEMPLATES_FILE)) {
     const defaults: TaskTemplate[] = [
       { id: "tpl-sales", name: "销售分析报告", description: "聚合区域收入、计算头部占比并落地 Markdown 报告", prompt: "分析 data/sales.csv 在 {{scope}} 范围内的季度增长与区域占比，把报告写入 docs/sales-report.md", params: [{ key: "scope", label: "分析范围", defaultValue: "全部区域" }], tags: ["数据", "报告"] },
-      { id: "tpl-incident", name: "事故分诊", description: "读取事故清单、估算 MTTR 并把处置建议写入文件", prompt: "排查 data/incidents.json 里的高优先级故障，委派子 Agent 给出根因，并把处置建议写入 docs/triage.md", tags: ["运维", "分诊"] },
+      { id: "tpl-incident", name: "事故分诊", description: "读取事故清单、估算 MTTR 并把处置建议写入文件", prompt: "排查 data/incidents.json 里的高优先级故障，委派子任务给出根因，并把处置建议写入 docs/triage.md", tags: ["运维", "分诊"] },
       { id: "tpl-audit", name: "代码审查", description: "审阅 src 下的关键逻辑与边界条件", prompt: "审查 src/analytics.ts 的空值与重试逻辑，给出可执行修改建议并写入 docs/audit.md", tags: ["代码"] },
       { id: "tpl-fetch", name: "网页资料抓取", description: "抓取公网页面并保存为笔记（需审批）", prompt: "抓取 {{url}} 的页面内容并写入 docs/web-notes.md", params: [{ key: "url", label: "目标 URL", defaultValue: "https://example.com" }], tags: ["网络"] },
       { id: "tpl-memory", name: "记忆回顾", description: "召回长期记忆并总结当前重点", prompt: "回顾已有记忆并总结本季度重点", tags: ["记忆"] },
@@ -272,3 +272,46 @@ export function seedTemplates(): TaskTemplate[] {
 }
 export function loadTemplates(): TaskTemplate[] { return seedTemplates(); }
 export function saveTemplates(list: TaskTemplate[]) { writeJson(TEMPLATES_FILE, list); }
+
+const MAX_FILE_BYTES = 2 * 1024 * 1024;
+
+export function writeWorkspaceFile(relPath: string, content: string): { path: string; bytes: number; version: number } {
+  const rel = String(relPath || "").trim();
+  if (!rel) throw new Error("path required");
+  if (Buffer.byteLength(content, "utf8") > MAX_FILE_BYTES) throw new Error("File too large (max 2MB)");
+  const full = safeResolve(rel);
+  const existed = fs.existsSync(full);
+  if (existed && fs.statSync(full).isDirectory()) throw new Error("Path is a directory");
+  if (existed) recordVersion(rel, fs.readFileSync(full, "utf8"));
+  const version = recordVersion(rel, content);
+  ensureDir(path.dirname(full));
+  fs.writeFileSync(full, content, "utf8");
+  return { path: rel, bytes: Buffer.byteLength(content, "utf8"), version };
+}
+
+export function deleteWorkspaceFile(relPath: string): { path: string } {
+  const rel = String(relPath || "").trim();
+  if (!rel) throw new Error("path required");
+  const full = safeResolve(rel);
+  if (!fs.existsSync(full)) throw new Error("File not found");
+  if (fs.statSync(full).isDirectory()) throw new Error("Cannot delete directory");
+  recordVersion(rel, fs.readFileSync(full, "utf8"));
+  fs.rmSync(full);
+  return { path: rel };
+}
+
+export function workspaceStats(): { files: number; bytes: number } {
+  let files = 0;
+  let bytes = 0;
+  const walk = (dir: string) => {
+    if (!fs.existsSync(dir)) return;
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.name.startsWith(".")) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) walk(full);
+      else { files++; bytes += fs.statSync(full).size; }
+    }
+  };
+  walk(WORKSPACE_DIR);
+  return { files, bytes };
+}

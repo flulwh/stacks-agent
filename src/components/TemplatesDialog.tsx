@@ -51,7 +51,7 @@ export function TemplatesDialog({ templates, onClose, onPick }: Props) {
                 }}
                 aria-current={on ? "true" : undefined}
                 className={"flex min-h-11 shrink-0 flex-col items-start justify-center gap-0.5 rounded-lg border px-3 py-2 text-left transition-colors sm:w-full " +
-                  (on ? "border-select bg-surface" : "border-transparent hover:bg-surface/60")}
+                  (on ? "border-select bg-surface" : "border-transparent hover:bg-surface/60") + " focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"}
               >
                 <span className="whitespace-nowrap text-[13px] font-medium text-fg sm:whitespace-normal">{t.name}</span>
                 <span className="hidden line-clamp-2 text-[12px] leading-4 text-fg-subtle sm:block">{t.description}</span>

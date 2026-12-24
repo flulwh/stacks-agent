@@ -44,7 +44,7 @@ const keyAt = (ids: string[], i: number) => `${ids[i]}\u0000${ids.slice(0, i).fi
 
 export function CopyPromptBox({
   prompt,
-  label = "Using an AI assistant? Paste this:",
+  label = "任务",
   assistants,
   copyLabel = "Copy prompt",
   copiedLabel = "Copied",

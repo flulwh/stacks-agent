@@ -35,8 +35,8 @@ export function DiffView({ path, before, after, onRestore, onBranch, onOpen }: P
         <Badge tone="danger" size="sm"><Minus size={11} /> {removed}</Badge>
         {before === null && <Badge tone="neutral" size="sm">新建文件</Badge>}
         <div className="ml-auto flex items-center gap-1">
-          <button onClick={() => setMode("inline")} className={"inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-[12px] " + (mode === "inline" ? "bg-surface text-fg" : "text-fg-subtle hover:text-fg")}><Equal size={12} />内联</button>
-          <button onClick={() => setMode("split")} className={"inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-[12px] " + (mode === "split" ? "bg-surface text-fg" : "text-fg-subtle hover:text-fg")}><GitBranch size={12} />并排</button>
+          <button onClick={() => setMode("inline")} className={"inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-[12px] " + (mode === "inline" ? "bg-surface text-fg" : "text-fg-subtle hover:text-fg") + " focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"}><Equal size={12} />内联</button>
+          <button onClick={() => setMode("split")} className={"inline-flex min-h-8 items-center gap-1 rounded-md px-2 text-[12px] " + (mode === "split" ? "bg-surface text-fg" : "text-fg-subtle hover:text-fg") + " focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"}><GitBranch size={12} />并排</button>
           <CopyButton value={after} label="复制" size="sm" />
         </div>
       </div>

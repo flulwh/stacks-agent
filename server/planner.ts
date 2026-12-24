@@ -41,7 +41,7 @@ export function planLocally(prompt: string, settings: Settings): RunPlan {
     add("计算头部区域收入占比", "code.eval", { expression: "round({{s1.top}} / {{s1.total}} * 1000) / 10" },
       "基于真实聚合结果计算头部区域贡献");
     if (deep && !fast) add("交叉核查事故与服务影响", "agent.delegate", { goal: "销售趋势与生产事故关联", focus: ["data/incidents.json", "data/sales.csv"] },
-      "委派只读子 Agent 交叉验证");
+      "委派只读子任务交叉验证");
   } else if (incidents) {
     add("拉取事故清单", "data.query", { path: "data/incidents.json", limit: 20 },
       "读取全部事故记录，按严重程度排序");
@@ -50,13 +50,22 @@ export function planLocally(prompt: string, settings: Settings): RunPlan {
     add("沉淀分诊结论到记忆", "memory.save", { key: "incident-triage", value: "P0 事故 2 起，平均 MTTR 高于 P1", tags: ["ops", "incidents"] },
       "记录本次结论供后续会话召回");
     if (deep && !fast) add("对照 Runbook 核查处置流程", "agent.delegate", { goal: "事故分诊与 Runbook 对齐", focus: ["docs/runbook.md", "data/incidents.json"] },
-      "委派子 Agent 检查文档一致性");
+      "委派子任务检查文档一致性");
   } else if (code) {
+    // Detect an explicit target file in the prompt; fall back to the standard analytics pair.
+    const targetMatch = prompt.match(/(src\/[\w./-]+\.(?:ts|js|json|md))/);
+    const target = targetMatch ? targetMatch[1] : null;
+    const focusFiles = target ? [target, "src/retry.ts", "config/policy.json"]
+      : ["src/analytics.ts", "src/retry.ts", "config/policy.json"];
     add("列出源码目录", "fs.list", { path: "src" }, "确认待审查文件");
-    add("读取 analytics.ts", "fs.read", { path: "src/analytics.ts" }, "检查核心计算逻辑");
-    add("读取 retry.ts", "fs.read", { path: "src/retry.ts" }, "检查容错与退避实现");
-    if (!fast) add("委派独立代码审阅", "agent.delegate", { goal: "代码健壮性与边界条件审阅", focus: ["src/analytics.ts", "src/retry.ts", "config/policy.json"] },
-      "子 Agent 独立复核，避免单一视角");
+    if (target) {
+      add("读取目标文件", "fs.read", { path: target }, "检查核心计算逻辑");
+    } else {
+      add("读取 analytics.ts", "fs.read", { path: "src/analytics.ts" }, "检查核心计算逻辑");
+      add("读取 retry.ts", "fs.read", { path: "src/retry.ts" }, "检查容错与退避实现");
+    }
+    if (!fast) add("委派独立代码审阅", "agent.delegate", { goal: "代码健壮性与边界条件审阅", focus: focusFiles },
+      "子任务独立复核，避免单一视角");
   } else if (memory) {
     add("召回相关记忆", "memory.recall", { query: prompt.slice(0, 40) }, "从本地记忆库检索历史事实");
     add("读取工作区说明", "fs.read", { path: "README.md" }, "补充上下文");
@@ -69,12 +78,12 @@ export function planLocally(prompt: string, settings: Settings): RunPlan {
   } else {
     add("扫描工作区", "fs.list", { path: "" }, "建立当前可用文件视图");
     add("读取工作区说明", "fs.read", { path: "README.md" }, "理解任务背景与数据集");
-    add("委派探索子 Agent", "agent.delegate", { goal: prompt.slice(0, 60) }, "并行核查关键数据源");
+    add("委派探索子任务", "agent.delegate", { goal: prompt.slice(0, 60) }, "并行核查关键数据源");
   }
 
   if (write) {
     const paths = [...prompt.matchAll(/[\w./-]+\.(md|json|txt|csv|ts)/g)].map((m) => m[0]);
-    const target = paths.reverse().find((p) => !p.startsWith("data/")) ||
+    const target = [...paths].reverse().find((p) => !p.startsWith("data/")) || paths[0] ||
       (incidents ? "docs/triage.md" : sales ? "docs/sales-report.md" : code ? "docs/audit.md" : "docs/notes.md");
     add("写入结论文件", "fs.write", { path: target, content: "{{auto}}" },
       "把前面步骤的真实发现写成文件，需要你批准", "high");
@@ -85,7 +94,7 @@ export function planLocally(prompt: string, settings: Settings): RunPlan {
   const estTokensOut = 260 + capped.length * 90;
   return {
     summary: capped.map((s) => s.title).join(" → "),
-    intent: sales ? "数据洞察" : incidents ? "事故分诊" : code ? "代码审查" : memory ? "记忆检索" : network ? "网络抓取" : shell ? "系统命令" : "工作区探索",
+    intent: sales ? "数据洞察" : incidents ? "事故分诊" : code ? "代码审查" : memory ? "记忆更新" : network ? "网络抓取" : shell ? "系统命令" : write ? "工作区报告" : "工作区探索",
     steps: capped,
     estimatedTokens: estTokensIn + estTokensOut,
     estimatedCost: estimateCost(estTokensIn, estTokensOut),
@@ -95,7 +104,7 @@ export function planLocally(prompt: string, settings: Settings): RunPlan {
 
 export function buildAutoReport(prompt: string, collected: Map<string, ToolResult>): string {
   const lines = [
-    "# Agent 输出报告",
+    "# 任务执行报告",
     "",
     "> 任务：" + prompt.trim(),
     "> 生成时间：" + new Date().toISOString(),
@@ -123,12 +132,39 @@ export function buildAutoReport(prompt: string, collected: Map<string, ToolResul
   return lines.join("\n") + "\n";
 }
 
+function traversePath(data: unknown, path: string[]): unknown {
+  let cur: unknown = data;
+  for (const part of path) {
+    if (cur === null || cur === undefined) return undefined;
+    const m = part.match(/^([\w-]+)\[(\d+)\]$/);
+    if (m) {
+      // Supports "result[0].rows" and "result[0].revenue" — traverse as array.
+      const key = m[1];
+      const idx = Number(m[2]);
+      const container = (cur as Record<string, unknown>)[key];
+      if (Array.isArray(container)) cur = container[idx];
+      else return undefined;
+      continue;
+    }
+    if (Array.isArray(cur)) {
+      cur = cur[Number(part)];
+      continue;
+    }
+    if (typeof cur === "object" && part in (cur as Record<string, unknown>)) {
+      cur = (cur as Record<string, unknown>)[part];
+      continue;
+    }
+    return undefined;
+  }
+  return cur;
+}
+
 export function interpolateArgs(args: Record<string, unknown>, collected: Map<string, ToolResult>, prompt: string, stepArgs?: Map<string, Record<string, unknown>>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(args)) {
     if (typeof v !== "string") { out[k] = v; continue; }
     if (v === "{{auto}}") { out[k] = buildAutoReport(prompt, collected); continue; }
-    out[k] = v.replace(/\{\{(s\d+)\.([\w.]+)\}\}/g, (_m, id, key) => {
+    out[k] = v.replace(/\{\{(s\d+)\.([\w.\[\]\d]+)\}\}/g, (_m, id, key) => {
       const r = collected.get(id);
       if (!r || !r.data) return "0";
       const d = r.data as Record<string, unknown>;
@@ -136,7 +172,16 @@ export function interpolateArgs(args: Record<string, unknown>, collected: Map<st
       const metric = String(stepArgs?.get(id)?.metric || "revenue");
       if (key === "total") return String(rows.reduce((a, row) => a + num(row[metric]), 0));
       if (key === "top") return String(num(rows[0]?.[metric]));
-      return String((d as Record<string, unknown>)[key] ?? "0");
+      // Support {{s1.result[0].metric}} and {{s1.data.result.0.metric}} style access.
+      const special = key.match(/^(result|data)\.([\w.\[\]\d]+)$/);
+      const base = special ? (special[1] === "data" ? d.data : d.result) : d;
+      const pathParts = (special ? special[2] : key).split(".");
+      const value = traversePath(base, pathParts);
+      if (value === undefined) {
+        const scalar = key.split(".")[0];
+        return String((d as Record<string, unknown>)[scalar] ?? "0");
+      }
+      return String(value);
     });
   }
   return out;
@@ -175,10 +220,14 @@ export function synthesizeLocally(prompt: string, plan: RunPlan, collected: Map<
   lines.push("");
   lines.push("### 下一步建议");
   lines.push("");
+  const failedSteps = [...collected.entries()].filter(([, r]) => !r.ok);
+  if (failedSteps.length) {
+    lines.push("0. " + failedSteps.length + " 个步骤失败：" + failedSteps.map(([id]) => "`" + id + "`").join("、"));
+  }
   if (collected.size && [...collected.values()].some((r) => r.artifactPath)) {
     lines.push("1. 报告已落地，点击产物链接可在工作区核对；再次运行可调整措辞或扩大时间范围。");
-  } else if (plan.steps.every((s) => s.tool === "fs.read")) {
-    lines.push("1. 可以让 Agent 把发现写入 `docs/` 下的报告（会先请求批准）。");
+  } else if (plan.steps.every((s) => s.tool === "fs.read" || s.tool === "fs.list")) {
+    lines.push("1. 可以让本任务把发现写入 `docs/` 下的报告（会先请求批准）。");
   } else {
     lines.push("1. 批准写入操作即可把本次结论落地为文件。");
   }

@@ -12,7 +12,7 @@ export const MODEL_SERVICES: ModelService[] = [
 export const REASONING_LEVELS: ReasoningLevel[] = [
   { id: "fast", label: "快速", description: "低推理深度，少步骤，低延迟", temperature: 0.3, maxTokens: 1024 },
   { id: "balanced", label: "均衡", description: "默认推理深度，兼顾质量与成本", temperature: 0.25, maxTokens: 2048 },
-  { id: "deep", label: "深入", description: "高推理深度，允许委派子 Agent", temperature: 0.2, maxTokens: 4096, reasoningBudget: 4096 },
+  { id: "deep", label: "深入", description: "高推理深度，允许委派子任务", temperature: 0.2, maxTokens: 4096, reasoningBudget: 4096 },
   { id: "max", label: "极致", description: "最高推理预算，逐步自我复核", temperature: 0.1, maxTokens: 8192, reasoningBudget: 8192 },
 ];
 
@@ -82,7 +82,7 @@ export async function callLlm(settings: Settings, req: LlmRequest): Promise<stri
   const maxTokens = Math.max(256, Math.min(level.maxTokens, settings.maxTokens || level.maxTokens));
   const url = endpoint(provider, model, !!req.stream);
   const headers = jsonHeaders(provider);
-  const body = buildBody(provider, model, req, maxTokens, level);
+  const body = buildBody(provider, model, req, maxTokens, level, settings.enableThinking !== false);
   const timeout = AbortSignal.timeout(30000);
   try {
     const res = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.any([timeout, ...(req.signal ? [req.signal] : [])]) });
@@ -97,7 +97,7 @@ export async function callLlm(settings: Settings, req: LlmRequest): Promise<stri
   }
 }
 
-function buildBody(provider: ResolvedProvider, model: string, req: LlmRequest, maxTokens: number, level: ReasoningLevel): Record<string, unknown> {
+function buildBody(provider: ResolvedProvider, model: string, req: LlmRequest, maxTokens: number, level: ReasoningLevel, enableThinking = true): Record<string, unknown> {
   const fmt = provider.apiFormat;
   if (fmt === "chat") {
     const b: Record<string, unknown> = {
@@ -108,11 +108,11 @@ function buildBody(provider: ResolvedProvider, model: string, req: LlmRequest, m
     };
     if (req.stream) b.stream = true;
     if (req.json) b.response_format = { type: "json_object" };
-    if (provider.effort !== "fast" || true) {
+    if (enableThinking) {
       const reasoning = EFFORT_TO_API[provider.effort];
       if (/^(o\d|gpt-5|deepseek-reasoner)/i.test(model)) b.reasoning_effort = reasoning === "max" ? "high" : reasoning;
+      if (/qwen|qwq|deepseek|glm|kimi/i.test(model)) b.thinking = { type: "enabled" };
     }
-    if (/qwen|qwq|deepseek|glm|kimi/i.test(model)) b.thinking = { type: "enabled" };
     return b;
   }
   if (fmt === "responses") {
@@ -136,7 +136,7 @@ function buildBody(provider: ResolvedProvider, model: string, req: LlmRequest, m
       temperature: level.temperature,
     };
     if (req.stream) b.stream = true;
-    if (provider.effort !== "fast" && level.reasoningBudget) {
+    if (enableThinking && provider.effort !== "fast" && level.reasoningBudget) {
       b.thinking = { type: "enabled", budget_tokens: Math.min(level.reasoningBudget, maxTokens - 1) };
     }
     return b;

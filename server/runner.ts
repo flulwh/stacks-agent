@@ -238,7 +238,8 @@ export class RunEngine {
       const skip = new Set(options.skipSteps || []);
       const clean = this.sanitizePlan(options.plan);
       const steps = clean.steps.filter((s) => !skip.has(s.id)).slice(0, Math.max(1, settings.maxSteps));
-      if (steps.length) reviewed = { ...clean, steps };
+      // Confirm an empty review as an explicit empty plan instead of regenerating one.
+      reviewed = { ...clean, steps };
     }
     const run: RunRecord = {
       id: uid("run"),
@@ -268,6 +269,20 @@ export class RunEngine {
     const started = Date.now();
     try {
       let plan = run.plan;
+      if (plan && plan.steps.length === 0) {
+        this.emit(run, "plan.ready", { title: "空计划 · 0 步", data: plan });
+        const answer = "已确认空计划，没有需要执行的步骤。";
+        run.answer = answer;
+        const outTokens = Math.ceil(answer.length / 4);
+        run.stats.tokensOut += outTokens;
+        run.stats.elapsedMs = Date.now() - started;
+        run.status = "done";
+        run.finishedAt = Date.now();
+        this.emit(run, "message.delta", { message: answer, title: "回答完成" });
+        this.emit(run, "message.done", { title: "回答完成", tokens: outTokens });
+        this.emit(run, "run.done", { title: "运行完成", latencyMs: run.stats.elapsedMs, data: run.stats });
+        return;
+      }
       if (!plan) {
         plan = (await llmJsonPlan(prompt, settings)) ?? undefined;
         if (!plan) {
@@ -311,10 +326,16 @@ export class RunEngine {
         run.stats.approvals += step.risk === "high" ? 1 : 0;
         executed++;
         this.emit(run, "tool.call", { stepId: step.id, tool: step.tool, title: step.tool, data: args });
-        const result = await executeTool(step.tool, args, {
-          runId: run.id, stepId: step.id,
-          emit: (type, payload) => this.emit(run, type as TraceEvent["type"], payload),
-        });
+        const callEmit = (type: string, payload: Record<string, unknown>) => this.emit(run, type as TraceEvent["type"], payload);
+        let result = await executeTool(step.tool, args, { runId: run.id, stepId: step.id, emit: callEmit });
+        // One retry for transient failures (missing file, timeout, JSON parse): keeps a
+        // flaky step from torpedoing a whole run, and surfaces the retry in the SSE log.
+        if (!result.ok && result.diagnostic?.retryable) {
+          this.emit(run, "system.alert", { title: "步骤失败，重试中", message: step.tool + " · " + (result.diagnostic?.summary || "可重试错误") });
+          const retry = await executeTool(step.tool, args, { runId: run.id, stepId: step.id, emit: callEmit });
+          if (retry.ok) result = retry;
+          else result = retry; // keep the retry's diagnostic as the authoritative failure
+        }
         collected.set(step.id, result);
         run.stats.toolCalls++;
         run.stats.elapsedMs = Date.now() - started;
@@ -365,12 +386,21 @@ export class RunEngine {
           await new Promise((r) => setTimeout(r, 10));
         }
       }
+      const stepsOk = run.stats.stepsDone;
+      const stepsTotal = run.stats.stepsTotal || plan.steps.length;
+      const footer =
+        "\n\n### 运行摘要\n\n- 步骤：" + stepsOk + "/" + stepsTotal + " 成功，" + (run.stats.toolErrors ? run.stats.toolErrors + " 个失败，" : "") + run.stats.toolCalls + " 次工具调用\n" +
+        "- 耗时：" + (run.stats.elapsedMs / 1000).toFixed(1) + "s · Token ≈ " + (run.stats.tokensIn + run.stats.tokensOut) + "（输入 " + run.stats.tokensIn + " · 输出 " + run.stats.tokensOut + "）\n" +
+        "- 成本：≈ $" + run.stats.costUsd.toFixed(4) + "（本地估算）\n" +
+        (run.stats.subRuns ? "- 子任务：" + run.stats.subRuns + " 个\n" : "");
+      run.answer += footer;
       const outTokens = Math.ceil(run.answer.length / 4);
       run.stats.tokensOut += outTokens;
       run.stats.costUsd = estimateCost(run.stats.tokensIn, run.stats.tokensOut);
       run.stats.elapsedMs = Date.now() - started;
       run.status = "done";
       run.finishedAt = Date.now();
+      this.emit(run, "message.delta", { message: footer, title: "运行摘要" });
       this.emit(run, "message.done", { title: "回答完成", tokens: outTokens });
       this.emit(run, "run.done", { title: "运行完成", latencyMs: run.stats.elapsedMs, data: run.stats });
     } catch (e) {
@@ -429,5 +459,80 @@ export class RunEngine {
   }
   versionContent(relPath: string, version: number) {
     return readVersion(relPath, version);
+  }
+
+  duplicateSession(id: string): SessionRecord | null {
+    const src = this.getSession(id);
+    if (!src) return null;
+    const copy: SessionRecord = {
+      id: uid("ses"),
+      title: (src.title + "（副本）").slice(0, 80),
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      runs: src.runs.map((r) => ({
+        ...r,
+        id: uid("run"),
+        sessionId: "",
+        events: r.events.map((e) => ({ ...e, id: uid("evt"), runId: "", sessionId: "" })),
+        checkpoints: (r.checkpoints || []).map((c) => ({ ...c, runId: "" })),
+      })),
+    };
+    copy.runs.forEach((r) => {
+      r.sessionId = copy.id;
+      r.events.forEach((e) => { e.runId = r.id; e.sessionId = copy.id; });
+      (r.checkpoints || []).forEach((c) => { c.runId = r.id; });
+    });
+    this.sessions.push(copy);
+    this.persist();
+    return copy;
+  }
+
+  retryRun(runId: string): RunRecord | null {
+    const run = this.findRun(runId);
+    if (!run) return null;
+    if (run.status === "running" || run.status === "awaiting_approval") return null;
+    return this.startRun(run.sessionId, run.prompt, {
+      plan: run.plan,
+      context: [],
+    });
+  }
+
+  updateMemory(id: string, patch: { key?: string; value?: string; tags?: string[] }): MemoryEntry | null {
+    const entries = loadMemory();
+    const idx = entries.findIndex((m) => m.id === id);
+    if (idx < 0) return null;
+    const cur = entries[idx];
+    const next: MemoryEntry = {
+      ...cur,
+      key: patch.key !== undefined ? patch.key.trim().slice(0, 80) || cur.key : cur.key,
+      value: patch.value !== undefined ? patch.value.trim().slice(0, 2000) || cur.value : cur.value,
+      tags: patch.tags !== undefined ? patch.tags.filter(Boolean).slice(0, 8) : cur.tags,
+    };
+    entries[idx] = next;
+    saveMemory(entries);
+    return next;
+  }
+
+  searchAll(query: string) {
+    const q = String(query || "").trim().toLowerCase();
+    if (!q) return { sessions: [], runs: [], memory: [], files: [] as string[] };
+    const sessions = this.sessions
+      .filter((s) => s.title.toLowerCase().includes(q))
+      .slice(0, 8)
+      .map((s) => ({ id: s.id, title: s.title, runs: s.runs.length, updatedAt: s.updatedAt }));
+    const runs: { id: string; sessionId: string; prompt: string; status: string; createdAt: number }[] = [];
+    for (const s of this.sessions) {
+      for (const r of s.runs) {
+        if (r.prompt.toLowerCase().includes(q) || (r.answer || "").toLowerCase().includes(q)) {
+          runs.push({ id: r.id, sessionId: s.id, prompt: r.prompt, status: r.status, createdAt: r.createdAt });
+        }
+      }
+    }
+    runs.sort((a, b) => b.createdAt - a.createdAt);
+    const memory = loadMemory()
+      .filter((m) => (m.key + " " + m.value + " " + m.tags.join(" ")).toLowerCase().includes(q))
+      .slice(0, 8)
+      .map((m) => ({ id: m.id, key: m.key, value: m.value.slice(0, 120), tags: m.tags }));
+    return { sessions, runs: runs.slice(0, 12), memory, files: [] as string[] };
   }
 }

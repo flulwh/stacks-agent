@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Plus, Settings2, Trash2, PanelLeftClose, Search } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Plus, Settings2, Trash2, PanelLeftClose, Search, Copy } from "lucide-react";
 import { Button } from "./ui/button";
 import { IconButton } from "./ui/icon-button";
 import { ThemeToggle } from "./ui/theme-toggle";
@@ -26,6 +26,7 @@ interface Props {
   onSelect: (id: string) => void;
   onCreate: () => void;
   onDelete: (id: string) => void;
+  onDuplicate?: (id: string) => void;
   onRename: (id: string, title: string) => void;
   onQuick: (prompt: string) => void;
   onPalette: () => void;
@@ -35,9 +36,16 @@ interface Props {
   onClose?: () => void;
 }
 
-export function SessionRail({ sessions, activeId, settings, dark, onSelect, onCreate, onDelete, onRename, onQuick, onPalette, onTheme, onSettings, onOpenModels, onClose }: Props) {
+export function SessionRail({ sessions, activeId, settings, dark, onSelect, onCreate, onDelete, onDuplicate, onRename, onQuick, onPalette, onTheme, onSettings, onOpenModels, onClose }: Props) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<string[]>([]);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  // Keep the active session in view.
+  useEffect(() => {
+    const el = listRef.current?.querySelector(`[data-session-id="${activeId}"]`);
+    if (el) el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [activeId]);
   const [apiKey, setApiKey] = useState(settings.apiKey);
   const [baseUrl, setBaseUrl] = useState(settings.baseUrl);
   const [model, setModel] = useState(settings.model);
@@ -65,7 +73,7 @@ export function SessionRail({ sessions, activeId, settings, dark, onSelect, onCr
           </span>
           <div className="min-w-0">
             <div className="truncate text-[13px] font-semibold tracking-[-0.02em] text-fg">Stacks</div>
-            <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-subtle">Agent</div>
+            <div className="font-mono text-[10px] uppercase tracking-[0.12em] text-fg-subtle">本地工作台</div>
           </div>
         </div>
         <Tooltip content="收起会话栏" placement="right">
@@ -75,11 +83,11 @@ export function SessionRail({ sessions, activeId, settings, dark, onSelect, onCr
 
       <div className="space-y-2 border-b border-border/80 px-3 pb-3">
         <button onClick={onCreate}
-          className="flex min-h-10 w-full items-center gap-2 rounded-[10px] bg-fg px-3 text-left text-[13px] font-medium text-inverse-fg transition-opacity hover:opacity-90">
+          className="flex min-h-10 w-full items-center gap-2 rounded-[10px] bg-fg px-3 text-left text-[13px] font-medium text-inverse-fg transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]">
           <Plus size={15} /> 新建会话
         </button>
         <button onClick={onPalette}
-          className="flex min-h-9 w-full items-center gap-2 rounded-[10px] border border-border bg-surface/70 px-2.5 text-left text-[12px] text-fg-subtle transition-colors hover:border-fg/20 hover:text-fg">
+          className="flex min-h-9 w-full items-center gap-2 rounded-[10px] border border-border bg-surface/70 px-2.5 text-left text-[12px] text-fg-subtle transition-colors hover:border-fg/20 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]">
           <Search size={14} /><span className="flex-1">命令面板</span><Kbd>⌘K</Kbd>
         </button>
         <div className="flex items-center pt-0.5">
@@ -95,7 +103,7 @@ export function SessionRail({ sessions, activeId, settings, dark, onSelect, onCr
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
+      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
         <div className="flex items-center justify-between px-2 pb-2 text-[11px] font-medium uppercase tracking-[0.08em] text-fg-subtle">
           <span>会话</span>
           <span className="font-mono normal-case tracking-normal text-fg-subtle">{filtered.length}</span>
@@ -109,7 +117,15 @@ export function SessionRail({ sessions, activeId, settings, dark, onSelect, onCr
           </div>
         )}
         {filtered.length === 0 ? (
-          <p className="px-2 py-4 text-[12px] text-fg-subtle">没有匹配的会话</p>
+          <div className="px-2 py-4 text-[12px] text-fg-subtle">
+            <p>{filter.length || query.trim() ? "没有匹配的会话" : "还没有会话"}</p>
+            {!filter.length && !query.trim() && (
+              <button onClick={onCreate}
+                className="mt-2 inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-[12px] text-fg hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]">
+                <Plus size={13} /> 新建会话
+              </button>
+            )}
+          </div>
         ) : (
           <div className="space-y-1">
             {filtered.map((s) => {
@@ -119,9 +135,13 @@ export function SessionRail({ sessions, activeId, settings, dark, onSelect, onCr
                 last?.status === "done" ? "done" : last?.status === "awaiting_approval" ? "in-review" :
                 last?.status === "running" ? "in-progress" : last?.status === "failed" ? "blocked" : "canceled";
               return (
-                <div key={s.id} className={"group flex items-center gap-1 rounded-[10px] transition-colors " + (isActive ? "session-active text-fg" : "text-fg-muted hover:bg-surface/55")}>
-                  <button className="flex min-h-11 min-w-0 flex-1 items-start gap-2 px-2.5 py-1.5 text-left" onClick={() => onSelect(s.id)}>
-                    <span className="mt-1 shrink-0"><StatusIcon status={status} size={14} label={null} /></span>
+                <div key={s.id} data-session-id={s.id} className={"group flex items-center gap-1 rounded-[10px] transition-colors " + (isActive ? "session-active text-fg" : "text-fg-muted hover:bg-surface/55")}>
+                  <button className="flex min-h-11 min-w-0 flex-1 items-start gap-2 px-2.5 py-1.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]" onClick={() => onSelect(s.id)}>
+                    <span className="relative mt-1 shrink-0">
+                      <StatusIcon status={status} size={14} label={null} />
+                      {status === "in-progress" && <span aria-hidden className="pup-spin" />}
+                      {status === "in-review" && <span aria-hidden className="pup-pulse" />}
+                    </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[13px] font-medium leading-5">{s.title}</span>
                       <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-fg-subtle">
@@ -131,7 +151,12 @@ export function SessionRail({ sessions, activeId, settings, dark, onSelect, onCr
                       </span>
                     </span>
                   </button>
-                  <button aria-label="删除会话" className="mr-1 hidden shrink-0 rounded-md p-1.5 text-fg-subtle hover:bg-danger-soft hover:text-danger group-hover:block" onClick={() => onDelete(s.id)}>
+                  {onDuplicate && (
+                    <button aria-label="复制会话" title="复制会话" className="hidden shrink-0 rounded-md p-1.5 text-fg-subtle hover:bg-subtle hover:text-fg group-hover:block group-focus-within:block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]" onClick={() => onDuplicate(s.id)}>
+                      <Copy size={13} />
+                    </button>
+                  )}
+                  <button aria-label="删除会话" title="删除会话" className="mr-1 hidden shrink-0 rounded-md p-1.5 text-fg-subtle hover:bg-danger-soft hover:text-danger group-hover:block group-focus-within:block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]" onClick={() => onDelete(s.id)}>
                     <Trash2 size={13} />
                   </button>
                 </div>
@@ -150,8 +175,8 @@ export function SessionRail({ sessions, activeId, settings, dark, onSelect, onCr
             {(api) => (
               <div className="space-y-3">
                 <div className="flex items-center gap-2">
-                  <button className={"flex-1 rounded-lg border px-2 py-1.5 text-[12px] " + (settings.provider === "local" ? "border-select bg-surface text-fg" : "border-border text-fg-muted")} onClick={() => onSettings({ provider: "local" })}>Local planner</button>
-                  <button className={"flex-1 rounded-lg border px-2 py-1.5 text-[12px] " + (settings.provider !== "local" ? "border-select bg-surface text-fg" : "border-border text-fg-muted")} onClick={() => onSettings({ provider: settings.provider === "local" ? (settings.providers?.find((p) => p.apiKey)?.id || "deepseek") : settings.provider })}>LLM 规划</button>
+                  <button className={"flex-1 rounded-lg border px-2 py-1.5 text-[12px] " + (settings.provider === "local" ? "border-select bg-surface text-fg" : "border-border text-fg-muted") + " focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"} onClick={() => onSettings({ provider: "local" })}>Local planner</button>
+                  <button className={"flex-1 rounded-lg border px-2 py-1.5 text-[12px] " + (settings.provider !== "local" ? "border-select bg-surface text-fg" : "border-border text-fg-muted") + " focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"} onClick={() => onSettings({ provider: settings.provider === "local" ? (settings.providers?.find((p) => p.apiKey)?.id || "deepseek") : settings.provider })}>LLM 规划</button>
                 </div>
                 <div className="text-[11px] text-fg-subtle">当前引擎：<span className="font-mono text-fg-muted">{settings.provider === "local" ? "local" : (settings.providers?.find((p) => p.id === settings.provider)?.name || settings.provider) + " · " + settings.model}</span></div>
                 <Input label="Base URL" value={baseUrl} onValueChange={setBaseUrl} size="sm" />

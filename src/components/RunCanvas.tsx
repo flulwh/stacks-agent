@@ -1,17 +1,19 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { CalendarClock } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { Kbd } from "./ui/kbd";
+import { ArrowDown } from "lucide-react";
 import {
   Play, ListTree, CircleDot, ShieldAlert, Check, X, Terminal, CheckCircle2,
   AlertCircle, Menu, PanelRight, ArrowUp, RotateCw, Square, FileText,
-  GitBranch, Activity, LayoutPanelLeft, ArrowRight, Download,
+  GitBranch, Activity, LayoutPanelLeft, ArrowRight, Download, Copy, Settings2, AlertTriangle, FileDown,
 } from "lucide-react";
+import { Composer } from "./Composer";
 import { GenerationProgress } from "./ui/generation-progress";
 import { ApprovalRequest } from "./ui/approval-request";
 import { Timeline, type TimelineEvent } from "./ui/timeline";
 import { ContentResolve } from "./ui/content-resolve";
 import { CodeBlock } from "./ui/code-block";
 import { Tabs } from "./ui/tabs";
-import { Textarea } from "./ui/textarea";
 import { Button } from "./ui/button";
 import { IconButton } from "./ui/icon-button";
 import { Badge } from "./ui/badge";
@@ -20,29 +22,20 @@ import { PriorityIcon } from "./ui/priority-icon";
 import { FilterChips } from "./ui/filter-chips";
 import { EmptyState } from "./ui/empty-state";
 import { CopyButton } from "./ui/copy-button";
-import { Kbd } from "./ui/kbd";
 import { Tooltip } from "./ui/tooltip";
 import { BellButton } from "./ui/bell-button";
-import { SplitButton } from "./ui/split-button";
-import { ChipInput } from "./ui/chip-input";
 import { Pagination } from "./ui/pagination";
-import { TimeInput } from "./ui/time-input";
 import { StatusPill } from "./orbui/status-pill";
 import { AgentStateOrb, type AgentAction } from "./orbui/agent-state-orb";
 import { ThinkingSphere } from "./orbui/thinking-sphere";
 import { RollingNumber } from "./ui/rolling-number";
 import { Markdown } from "../lib/markdown";
+import { SUGGESTIONS } from "../lib/suggestions";
 import { MetricsView } from "./MetricsView";
 import { DiffView } from "./DiffView";
 import { ExecutionGraph } from "./ExecutionGraph";
 import type { ApprovalRecord, Diagnostic, FileDiff, Metrics, RunPlan, RunStats, SessionRecord, Settings, TraceEvent } from "../types";
 
-export const SUGGESTIONS = [
-  { label: "销售分析 + 自动报告", note: "读取 CSV · 计算增长与区域占比 · 写入 Markdown", prompt: "分析销售 CSV 的季度增长与区域占比，把报告写入 docs/sales-report.md" },
-  { label: "故障排查 + 子 Agent", note: "解析事件 · 委派子任务 · 汇总根因", prompt: "排查 data/incidents.json 里的高优先级故障，并委派子 Agent 给出根因" },
-  { label: "代码审查", note: "扫描源码 · 检查空值与重试 · 给出建议", prompt: "审查 src/analytics.ts 的空值与重试逻辑，给出可执行修改建议" },
-  { label: "记忆与策略", note: "写入长期记忆 · 回顾已有上下文", prompt: "记住本季度重点：优先修复高收入区域故障，并回顾已有记忆" },
-];
 
 type Derived = {
   status: "queued" | "generating" | "done" | "failed" | "canceled";
@@ -164,7 +157,7 @@ function toTimeline(events: TraceEvent[], onOpenFile: (path: string) => void, on
             {artifact && <Button size="xs" variant="secondary" leadingIcon={<FileText size={13} />} onClick={() => onOpenFile(artifact)}>在检查器中打开 {artifact}</Button>}
             {diff && <DiffView path={diff.path} before={diff.before} after={diff.after} onOpen={artifact ? () => onOpenFile(artifact) : undefined} onRestore={onRestore ? () => onRestore(e.stepId || "") : undefined} onBranch={onBranch ? () => onBranch(e.stepId || "") : undefined} />}
             {diag && <div className="rounded-md border border-warning/40 bg-warning/5 p-2 text-[12px] leading-5"><div className="font-medium text-warning-text">{diag.summary}</div><div className="text-fg-muted">{diag.suggestion}</div></div>}
-            {child && <div className="flex items-center gap-2 text-[11px] text-fg-subtle"><GitBranch size={13} /> 子 Agent 完成 {child.steps} 步 · {child.summary}</div>}
+            {child && <div className="flex items-center gap-2 text-[11px] text-fg-subtle"><GitBranch size={13} /> 子任务完成 {child.steps} 步 · {child.summary}</div>}
             {((e.type as string) === "subrun.done" || (e.data as { subRunId?: string })?.subRunId) && null}
           </div>
         );
@@ -229,6 +222,7 @@ interface Props {
   session?: SessionRecord;
   events: TraceEvent[];
   settings: Settings;
+  onSettings: (patch: Partial<Settings>) => void;
   metrics: Metrics;
   draft: string;
   sending: boolean;
@@ -245,7 +239,13 @@ interface Props {
   onRestoreCheckpoint?: (stepId: string) => void;
   onBranch?: (stepId: string) => void;
   onExportTrace?: () => void;
+  onRetryRun?: () => void;
+  onDuplicateSession?: () => void;
+  onExportMetrics?: () => void;
+  onOpenSettings?: () => void;
+  onOpenApprovals?: () => void;
   onOpenTemplates?: () => void;
+  sessionCount?: number;
   onToggleSidebar: () => void;
   onToggleDrawer: () => void;
   drawerOpen: boolean;
@@ -259,7 +259,7 @@ const NAV = [
   { value: "metrics", label: "指标", icon: LayoutPanelLeft },
 ];
 
-export function RunCanvas({ session, events, settings, metrics, draft, sending, onDraft, onSubmit, onCancel, onApprove, onDeny, approvals, context, onContext, onReview, onOpenFile, onRestoreCheckpoint, onBranch, onExportTrace, onOpenTemplates, onToggleSidebar, onToggleDrawer, drawerOpen, tab, onTab: setTab }: Props) {
+export function RunCanvas({ session, events, settings, onSettings, metrics, draft, sending, onDraft, onSubmit, onCancel, onApprove, onDeny, approvals, context, onContext, onReview, onOpenFile, onRestoreCheckpoint, onBranch, onExportTrace, onRetryRun, onDuplicateSession, onExportMetrics, onOpenSettings, onOpenApprovals, onOpenTemplates, sessionCount = 0, onToggleSidebar, onToggleDrawer, drawerOpen, tab, onTab: setTab }: Props) {
   const [traceFilter, setTraceFilter] = useState<string[]>([]);
   const [tracePage, setTracePage] = useState(1);
   const [scheduleAt, setScheduleAt] = useState("");
@@ -272,6 +272,10 @@ export function RunCanvas({ session, events, settings, metrics, draft, sending, 
   const stage = d.plan ? Math.min(d.stepsTotal, d.stepsDone + (isLive ? 1 : 0)) : 0;
   const stages = d.plan ? d.plan.steps.map((s) => s.title) : ["理解任务", "规划步骤", "执行工具", "生成结论"];
   const ledger = useMemo(() => events.filter((e) => e.type === "step.done" || e.type === "step.error"), [events]);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const approvalRef = useRef<HTMLDivElement>(null);
+  const [atBottom, setAtBottom] = useState(true);
+  const [approvalRemaining, setApprovalRemaining] = useState<number | null>(null);
   const filtered = timeline.filter((t) => {
     if (!traceFilter.length) return true;
     const e = events.find((x) => x.id === t.id);
@@ -302,6 +306,41 @@ export function RunCanvas({ session, events, settings, metrics, draft, sending, 
   const statusLabel = d.status === "done" ? "已完成" : d.status === "failed" ? "失败" : d.status === "canceled" ? "已取消" : d.approval ? "等待审批" : "执行中";
   const statusIcon = d.status === "done" ? "done" : d.status === "failed" ? "blocked" : d.status === "canceled" ? "canceled" : "in-progress";
   const lastEvent = events[events.length - 1];
+
+  // Track whether the canvas is near the bottom; the panel auto-follows during live runs.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onScroll = () => setAtBottom(el.scrollHeight - el.scrollTop - el.clientHeight < 48);
+    onScroll();
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => el.removeEventListener("scroll", onScroll);
+  }, []);
+  useEffect(() => {
+    if (!isLive || !atBottom) return;
+    const el = scrollRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  }, [events, isLive, atBottom]);
+
+  // Live approval countdown (runner cancels after 4 minutes of silence).
+  useEffect(() => {
+    if (!d.approval) { setApprovalRemaining(null); return; }
+    const tick = () => setApprovalRemaining(Math.max(0, Math.round((240 - (Date.now() - d.approval!.createdAt) / 1000))));
+    tick();
+    const t = window.setInterval(tick, 1000);
+    return () => window.clearInterval(t);
+  }, [d.approval?.id, d.approval?.createdAt]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // When an approval appears, jump to it and focus the banner.
+  const approvalId = d.approval?.id;
+  useEffect(() => {
+    if (!approvalId) return;
+    const el = approvalRef.current;
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      window.setTimeout(() => el.querySelector("button")?.focus(), 250);
+    }
+  }, [approvalId]);
   const orbAction: AgentAction = !d.plan ? "planning" : lastEvent?.type === "approval.required" ? "listening"
     : lastEvent?.type === "tool.call" || lastEvent?.type === "tool.result" ? "working"
     : lastEvent?.type === "plan.ready" ? "analyzing"
@@ -309,7 +348,7 @@ export function RunCanvas({ session, events, settings, metrics, draft, sending, 
     : d.stepsDone >= d.stepsTotal && d.stepsTotal > 0 ? "speaking" : "thinking";
   const orbLabel = orbAction === "planning" ? "规划步骤" : orbAction === "listening" ? "等待你的确认"
     : orbAction === "working" ? "调用工具执行" : orbAction === "analyzing" ? "分析计划"
-    : orbAction === "searching" ? "委派子 Agent" : orbAction === "speaking" ? "汇总结论" : "思考中";
+    : orbAction === "searching" ? "委派子任务" : orbAction === "speaking" ? "汇总产出" : "处理任务";
 
   return (
     <main className="flex h-full min-w-0 flex-1 flex-col bg-transparent">
@@ -318,9 +357,9 @@ export function RunCanvas({ session, events, settings, metrics, draft, sending, 
           <IconButton aria-label="打开会话列表" variant="ghost" size="sm" shape="square" onClick={onToggleSidebar}><Menu size={17} /></IconButton>
         </Tooltip>
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
-          <span className="truncate text-[14px] font-semibold tracking-[-0.02em] text-fg">{session?.title || "Stacks Agent"}</span>
+          <span className="max-sm:hidden truncate text-[14px] font-semibold tracking-[-0.02em] text-fg">{session?.title || "Stacks Agent"}</span>
           {isLive ? (
-            <StatusPill size="sm" active label={orbLabel} icon={<AgentStateOrb action={orbAction} size={24} />} />
+            <StatusPill size="sm" active label={orbLabel + (d.stepsTotal > 0 ? " · " + Math.min(d.stepsTotal, d.stepsDone + 1) + "/" + d.stepsTotal : "")} icon={<AgentStateOrb action={orbAction} size={24} />} />
           ) : events.length > 0 ? (
             <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md bg-subtle px-2 py-0.5 text-[12px] text-fg-muted">
               <StatusIcon status={statusIcon} size={14} label={null} />{statusLabel}
@@ -328,14 +367,14 @@ export function RunCanvas({ session, events, settings, metrics, draft, sending, 
           ) : null}
         </div>
 
-        <nav aria-label="主视图" className="flex h-9 items-center gap-0.5 rounded-[10px] bg-subtle/80 p-0.5">
+        <nav aria-label="主视图" className="flex h-9 shrink-0 items-center gap-0.5 rounded-[10px] bg-subtle/80 p-0.5">
           {NAV.map((n) => {
             const on = tab === n.value;
             return (
               <button key={n.value} onClick={() => setTab(n.value)} aria-current={on ? "page" : undefined}
-                className={"relative flex h-8 items-center gap-1.5 rounded-[8px] px-2.5 text-[13px] transition-colors " + (on ? "bg-surface font-medium text-fg shadow-[var(--shadow-hairline)]" : "text-fg-muted hover:text-fg")}>
-                {n.icon && <n.icon size={14} />}
-                <span>{n.label}</span>
+                className={"relative flex h-8 items-center gap-1.5 rounded-[8px] px-2.5 text-[13px] transition-colors " + (on ? "text-fg" : "text-fg-muted hover:text-fg") + " focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]"}>
+                {on && <motion.span layoutId="nav-pill" aria-hidden className="absolute inset-0 rounded-[8px] bg-surface shadow-[var(--shadow-hairline)]" transition={{ type: "spring", stiffness: 480, damping: 36 }} />}
+                <span className="relative z-10 flex items-center gap-1.5">{n.icon && <n.icon size={14} />}<span className="hidden min-[480px]:inline">{n.label}</span></span>
               </button>
             );
           })}
@@ -350,7 +389,7 @@ export function RunCanvas({ session, events, settings, metrics, draft, sending, 
         )}
         {onExportTrace && events.length > 0 && (
           <Tooltip content="导出轨迹 JSONL" placement="bottom">
-            <IconButton aria-label="导出轨迹 JSONL" variant="ghost" size="sm" shape="square" onClick={onExportTrace}>
+            <IconButton aria-label="导出轨迹 JSONL" variant="ghost" size="sm" shape="square" className="hidden sm:inline-grid" onClick={onExportTrace}>
               <Download size={17} />
             </IconButton>
           </Tooltip>
@@ -360,6 +399,41 @@ export function RunCanvas({ session, events, settings, metrics, draft, sending, 
             <PanelRight size={17} />
           </IconButton>
         </Tooltip>
+        {onExportMetrics && (
+          <Tooltip content="导出指标 CSV" placement="bottom">
+            <IconButton aria-label="导出指标 CSV" variant="ghost" size="sm" shape="square" className="hidden sm:inline-grid" onClick={onExportMetrics}>
+              <FileDown size={17} />
+            </IconButton>
+          </Tooltip>
+        )}
+        {onDuplicateSession && session && (
+          <Tooltip content="复制会话" placement="bottom">
+            <IconButton aria-label="复制会话" variant="ghost" size="sm" shape="square" className="hidden sm:inline-grid" onClick={onDuplicateSession}>
+              <Copy size={17} />
+            </IconButton>
+          </Tooltip>
+        )}
+        {onRetryRun && events.length > 0 && (d.status === "failed" || d.status === "canceled" || d.status === "done") && (
+          <Tooltip content="重试该运行" placement="bottom">
+            <IconButton aria-label="重试该运行" variant="ghost" size="sm" shape="square" className="hidden sm:inline-grid" onClick={onRetryRun}>
+              <RotateCw size={17} />
+            </IconButton>
+          </Tooltip>
+        )}
+        {onOpenApprovals && approvals.some((a) => a.status === "pending") && (
+          <Tooltip content={approvals.filter((a) => a.status === "pending").length + " 个待审批"} placement="bottom">
+            <IconButton aria-label="审批中心" variant="ghost" size="sm" shape="square" onClick={onOpenApprovals}>
+              <AlertTriangle size={17} className="text-warning" />
+            </IconButton>
+          </Tooltip>
+        )}
+        {onOpenSettings && (
+          <Tooltip content="运行时设置" placement="bottom">
+            <IconButton aria-label="运行时设置" variant="ghost" size="sm" shape="square" onClick={onOpenSettings}>
+              <Settings2 size={17} />
+            </IconButton>
+          </Tooltip>
+        )}
         <BellButton count={approvals.length} badge="count" size="sm" label="审批通知" panelLabel="最近审批"
           panel={(api) => (
             <div className="w-[300px] p-3">
@@ -391,9 +465,17 @@ export function RunCanvas({ session, events, settings, metrics, draft, sending, 
           )} />
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={scrollRef} className="relative min-h-0 flex-1 overflow-y-auto">
+        <AnimatePresence mode="wait" initial={false}>
+          <motion.div
+            key={tab}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            className="min-h-full">
         {tab === "metrics" ? (
-          <div className="mx-auto w-full max-w-[980px] px-6 py-8 sm:px-10"><MetricsView metrics={metrics} sessionCount={0} /></div>
+          <div className="mx-auto w-full max-w-[980px] px-6 py-8 sm:px-10"><MetricsView metrics={metrics} sessionCount={sessionCount} /></div>
         ) : tab === "trace" ? (
           <div className="mx-auto w-full max-w-[980px] space-y-5 px-6 py-8 sm:px-10">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
@@ -418,7 +500,7 @@ export function RunCanvas({ session, events, settings, metrics, draft, sending, 
                   <div className="flex items-center gap-3">
                     <ThinkingSphere size={40} dots={140} />
                     <span className="inline-flex items-center gap-2 rounded-md bg-accent-soft px-2 py-1 font-mono text-[11px] font-medium uppercase tracking-[0.12em] text-accent-text">
-                      Local-first
+                      本地运行
                     </span>
                   </div>
                   <h1 className="max-w-[16ch] text-[34px] font-semibold leading-[1.15] tracking-[-0.035em] sm:text-[40px]">
@@ -427,11 +509,16 @@ export function RunCanvas({ session, events, settings, metrics, draft, sending, 
                   <p className="max-w-[48ch] text-[15px] leading-6 text-fg-muted">
                     先审计划，再跑工具；高风险写入会停下来等你确认。结论与产物都留在本地工作区。
                   </p>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[12px] text-fg-subtle">
+                    <span className="inline-flex items-center gap-1.5"><Kbd>⌘↵</Kbd> 运行</span>
+                    <span className="inline-flex items-center gap-1.5"><Kbd>⌘⇧↵</Kbd> 审阅计划</span>
+                    <span className="inline-flex items-center gap-1.5"><Kbd>⌘K</Kbd> 命令面板</span>
+                  </div>
                 </div>
                 <div className="overflow-hidden rounded-[14px] border border-border/80 bg-surface/70 shadow-[var(--shadow-card)]">
                   {SUGGESTIONS.map((s, i) => (
                     <button key={s.label} onClick={() => onSubmit(s.prompt)}
-                      className="group flex min-h-14 w-full items-center gap-4 border-b border-border/70 px-4 py-3.5 text-left transition-colors last:border-b-0 hover:bg-subtle/80">
+                      className="group flex min-h-14 w-full items-center gap-4 border-b border-border/70 px-4 py-3.5 text-left transition-colors last:border-b-0 hover:bg-subtle/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]">
                       <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-subtle font-mono text-[11px] text-fg-subtle transition-colors group-hover:bg-accent group-hover:text-[#12161e]">0{i + 1}</span>
                       <span className="min-w-0 flex-1">
                         <span className="block text-[14px] font-medium text-fg">{s.label}</span>
@@ -464,18 +551,20 @@ export function RunCanvas({ session, events, settings, metrics, draft, sending, 
                 )}
 
                 {d.approval && (
+                  <div ref={approvalRef} tabIndex={-1} role="alert" aria-live="assertive" className="outline-none" aria-label="高风险操作审批">
                   <ApprovalRequest
                     overline="高风险操作"
                     title={d.approval.title}
                     description="该步骤需要人工确认后才会继续执行，拒绝则跳过当前步骤。"
                     warning={d.approval.warning}
                     risk="high"
-                    expiry="4 分钟内有效"
+                    expiry={approvalRemaining === null ? "4 分钟内有效" : approvalRemaining >= 60 ? "还有 " + Math.floor(approvalRemaining / 60) + " 分 " + String(approvalRemaining % 60).padStart(2, "0") + " 秒后自动拒绝" : "还有 " + approvalRemaining + " 秒后自动拒绝"}
                     details={d.approval.details}
                     allowAlways
                     onApprove={onApprove}
                     onDeny={onDeny}
                   />
+                  </div>
                 )}
 
                 {d.status === "failed" && !isLive && (
@@ -515,7 +604,7 @@ export function RunCanvas({ session, events, settings, metrics, draft, sending, 
                     <div className="flex flex-wrap gap-x-5 gap-y-1">
                       {d.artifacts.map((a) => (
                         <button key={a} onClick={() => onOpenFile(a)}
-                          className="inline-flex min-h-8 items-center gap-1.5 font-mono text-[12px] text-fg-muted underline-offset-4 hover:text-fg hover:underline">
+                          className="inline-flex min-h-8 items-center gap-1.5 font-mono text-[12px] text-fg-muted underline-offset-4 hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]">
                           <FileText size={13} />{a}
                         </button>
                       ))}
@@ -529,7 +618,7 @@ export function RunCanvas({ session, events, settings, metrics, draft, sending, 
                   <section className="border-t border-border pt-4">
                     <div className="mb-2 flex items-center justify-between">
                       <h2 className="text-[12px] font-medium text-fg-muted">步骤记录</h2>
-                      <button className="inline-flex items-center gap-1 text-[12px] text-fg-subtle hover:text-fg" onClick={() => setTab("trace")}>
+                      <button className="inline-flex items-center gap-1 text-[12px] text-fg-subtle hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg)]" onClick={() => setTab("trace")}>
                         完整轨迹 <ArrowRight size={12} />
                       </button>
                     </div>
@@ -551,50 +640,38 @@ export function RunCanvas({ session, events, settings, metrics, draft, sending, 
             )}
           </div>
         )}
+          </motion.div>
+        </AnimatePresence>
+        {!atBottom && (
+          <button
+            onClick={() => scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" })}
+            aria-label="回到最新"
+            className="sticky bottom-3 left-1/2 z-10 ml-[calc(50%-28px)] inline-flex h-8 w-[120px] -translate-x-1/2 items-center justify-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-[12px] font-medium text-fg shadow-[var(--shadow-card)] transition-opacity hover:bg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--select)]">
+            <ArrowDown size={13} /> 回到底部
+          </button>
+        )}
       </div>
 
-      <div className="composer-dock shrink-0 border-t border-border/70 px-4 pb-4 pt-3 sm:px-6">
-        <div className="mx-auto w-full max-w-[860px]">
-          <div className="mb-2 flex items-center gap-2">
-            <span className="shrink-0 text-[11px] font-medium uppercase tracking-[0.06em] text-fg-subtle">上下文</span>
-            <ChipInput value={context} onValueChange={onContext} validate={() => true}
-              suggestions={SUGGESTIONS.map((s) => ({ value: s.label }))}
-              placeholder="添加上下文标签，回车确认…" className="min-w-0 flex-1" />
-          </div>
-          <div className="composer-box px-3 pt-2.5 pb-2.5">
-            <Textarea value={draft} onValueChange={onDraft} variant="filled" size="md" autoGrow minRows={1} maxRows={6}
-              className="[&>div]:rounded-[8px] [&>div]:bg-transparent [&>div]:p-0 [&>div]:shadow-none [&>div]:hover:not-focus-within:bg-transparent [&>div]:focus-within:shadow-none"
-              placeholder="描述需要多步工具调用的任务…"
-              toolbar={
-                <div className="flex items-center gap-2.5 pl-1">
-                  <span className="font-mono text-[11px] text-fg-subtle">{(settings.reasoningEffort || settings.effort)} · {settings.provider === "local" ? "local" : settings.apiFormat}</span>
-                  <Kbd>⌘↵</Kbd>
-                  <span className="hidden font-mono text-[11px] text-fg-subtle sm:inline">{settings.model}</span>
-                </div>
-              } />
-            <div className="mt-2 flex flex-wrap items-end justify-between gap-2 border-t border-border/60 pt-2">
-              <div className="flex flex-wrap items-end gap-2">
-                <TimeInput size="sm" hourCycle={24} value={scheduleAt} onValueChange={setScheduleAt} label="定时运行" />
-                <Button size="sm" variant="ghost" shape="rounded" disabled={!scheduleAt || !draft.trim() || isLive} onClick={schedule}>排定</Button>
-                {scheduledFor && (
-                  <Badge tone="accent" size="sm" className="mb-1.5">
-                    <span className="inline-flex items-center gap-1"><CalendarClock size={12} />已排定 {new Date(scheduledFor).toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit" })}
-                      <button className="ml-1 underline" onClick={() => setScheduledFor(null)}>取消</button></span>
-                  </Badge>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                {isLive && <Button size="sm" variant="outline" shape="rounded" leadingIcon={<Square size={12} />} onClick={onCancel}>停止</Button>}
-                <SplitButton size="sm" variant="primary" disabled={!draft.trim() || isLive}
-                  onClick={() => onSubmit()}
-                  actions={[{ id: "review", label: "先审阅计划", description: "预览步骤并勾选要执行的工具", shortcut: "⌘⇧↵", icon: <ListTree size={16} />, onSelect: onReview }]}>
-                  {d.status === "failed" ? "重试" : "运行"}
-                </SplitButton>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
+      <footer className="composer-dock shrink-0 border-t border-border/70 px-4 pb-3 pt-2 sm:px-6">
+        <Composer
+          draft={draft}
+          onDraft={onDraft}
+          onSubmit={() => onSubmit()}
+          onReview={onReview}
+          sending={sending || isLive}
+          failed={d.status === "failed"}
+          onCancel={onCancel}
+          settings={settings}
+          onSettings={onSettings}
+          context={context}
+          onContext={onContext}
+          scheduleAt={scheduleAt}
+          onScheduleAt={setScheduleAt}
+          onSchedule={schedule}
+          scheduledFor={scheduledFor}
+          onCancelScheduled={() => setScheduledFor(null)}
+        />
+      </footer>
     </main>
   );
 }
