@@ -1,0 +1,10 @@
+node_modules/
+dist/
+data/
+smoke/
+.tmp-*
+*.log
+stacks-*.png
+smoke-cdp*.mjs
+.DS_Store
+*.tsbuildinfo
